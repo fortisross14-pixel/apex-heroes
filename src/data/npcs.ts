@@ -1,4 +1,5 @@
 import { NpcDefinition } from '../types/game';
+import { placePoint } from './places';
 
 export const NPCS: NpcDefinition[] = [
   {
@@ -60,8 +61,9 @@ export const NPCS: NpcDefinition[] = [
     name: 'Dr. Aris Thorne',
     role: 'Genesis Bio-Lab Director',
     district: 'midtown',
-    position: { x: -22, z: -18 },
-    yaw: 0.5,
+    // inside the Genesis Lab
+    position: placePoint('genesis_lab', 2, 0.4),
+    yaw: 0,
     outfitStyle: 'scientist',
     primaryColor: '#f8fafc',
     secondaryColor: '#334155',

@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
   AlertTriangle,
+  DoorOpen,
+  Smartphone,
   ChevronDown,
   ChevronUp,
   Compass,
@@ -50,6 +52,9 @@ interface GameHUDProps {
   onOpenSkills: () => void;
   onOpenShop: () => void;
   onOpenMissions: () => void;
+  onOpenPhone: () => void;
+  unreadMessages: number;
+  onUseDoor: () => void;
   onTalkToNearbyNpc: () => void;
   onTriggerAbility: (slot: 'melee' | 'flare' | 'slam' | 'teleport' | 'mending' | 'dash') => void;
   onRespawn: () => void;
@@ -70,6 +75,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onOpenSkills,
   onOpenShop,
   onOpenMissions,
+  onOpenPhone,
+  unreadMessages,
+  onUseDoor,
   onTalkToNearbyNpc,
   onTriggerAbility,
   onRespawn,
@@ -83,14 +91,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const showCrimeInstead = touchMode && Boolean(hud.crimes[0]?.active);
   const xpPct = Math.max(0, Math.min(100, (progression.xp / Math.max(1, progression.xpToNext)) * 100));
 
-  const waypointDistance = hud.activeQuest
-    ? Math.round(
-        Math.hypot(
-          hud.activeQuest.waypoint.x - hud.playerPos.x,
-          hud.activeQuest.waypoint.z - hud.playerPos.z,
-        ),
-      )
-    : 0;
+  const waypointDistance = hud.goalDistance ?? 0;
 
   const abilities = [
     {
@@ -282,12 +283,29 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
+              onClick={onOpenPhone}
+              className={`relative flex h-10 items-center gap-1 rounded-lg border border-emerald-400/50 bg-[#090e1a]/92 px-2.5 text-[11px] font-bold text-emerald-200 shadow-lg active:scale-95 ${
+                unreadMessages ? 'phone-buzz' : ''
+              }`}
+            >
+              <Smartphone className="h-3.5 w-3.5 text-emerald-300" />
+              <span>Phone</span>
+              {unreadMessages > 0 && (
+                <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                  {unreadMessages}
+                </span>
+              )}
+            </button>
+            {progression.prologueDone && (
+            <button
+              type="button"
               onClick={onOpenSkills}
               className="flex h-10 items-center gap-1 rounded-lg border border-cyan-400/45 bg-[#090e1a]/92 px-2.5 text-[11px] font-bold text-cyan-200 shadow-lg active:scale-95"
             >
               <Sparkles className="h-3.5 w-3.5 text-cyan-300" />
               <span>Powers</span>
             </button>
+            )}
             <button
               type="button"
               onClick={onOpenShop}
@@ -295,14 +313,6 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             >
               <ShoppingBag className="h-3.5 w-3.5 text-amber-300" />
               <span>Shop</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenMissions}
-              className="flex h-10 items-center gap-1 rounded-lg border border-white/20 bg-[#090e1a]/92 px-2.5 text-[11px] font-bold text-slate-100 shadow-lg active:scale-95"
-            >
-              <Compass className="h-3.5 w-3.5 text-emerald-300" />
-              <span>Story</span>
             </button>
             <button
               type="button"
@@ -630,6 +640,32 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       </div>
 
+      {/* ================= DOOR (ENTER / LEAVE) ================= */}
+      {hud.doorPrompt && !hud.gameOver && (
+        <div
+          className={`pointer-events-auto absolute left-1/2 -translate-x-1/2 ${
+            touchMode ? (hud.nearbyNpc ? 'bottom-60 sm:bottom-52' : 'bottom-44 sm:bottom-36') : hud.nearbyNpc ? 'bottom-48' : 'bottom-32'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={onUseDoor}
+            className="door-pulse flex items-center gap-2.5 rounded-xl border-2 border-yellow-300 bg-yellow-400 px-5 py-3 font-display text-sm font-bold text-slate-950 shadow-2xl active:scale-95"
+          >
+            <DoorOpen className="h-5 w-5" />
+            {hud.doorPrompt.label}
+            {!touchMode && <span className="rounded bg-slate-950/20 px-1.5 font-mono-num text-xs">G</span>}
+          </button>
+        </div>
+      )}
+
+      {/* quest items you carry */}
+      {hud.items.length > 0 && (
+        <div className="pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 rounded-full border border-emerald-400/60 bg-[#090e1a]/90 px-3 py-1 text-[11px] font-bold text-emerald-200">
+          📦 {hud.items.map((i) => i.name).join(', ')}
+        </div>
+      )}
+
       {/* ================= CONTEXTUAL TALK TO NPC PROMPT ================= */}
       {hud.nearbyNpc && !hud.gameOver && (
         <div
@@ -647,7 +683,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </span>
             <div>
               <div className="font-display text-xs font-bold text-white sm:text-sm">
-                Talk to {hud.nearbyNpc.name}
+                {hud.nearbyNpc.name}
               </div>
               <div className="text-[10px] text-slate-300 sm:text-[11px]">
                 {hud.nearbyNpc.isObjectiveTarget
@@ -735,6 +771,20 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               >
                 <Compass className="h-4 w-4 text-emerald-300" />
                 <span className="mt-1 text-[10px] font-bold">Journal [M]</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenPhone}
+                className="relative flex h-14 flex-col items-center justify-center rounded-lg border border-emerald-400/35 bg-emerald-950/25 px-3 text-emerald-200 hover:bg-emerald-950/50 transition-colors"
+              >
+                <Smartphone className="h-4 w-4 text-emerald-300" />
+                <span className="mt-1 text-[10px] font-bold">Phone [P]</span>
+                {unreadMessages > 0 && (
+                  <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                    {unreadMessages}
+                  </span>
+                )}
               </button>
 
               <button

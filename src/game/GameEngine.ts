@@ -14,6 +14,7 @@ import {
   PlayerProgression,
   ProjectedDamageNumber,
   QuestDefinition,
+  QuestObjectiveState,
   QuestTargetKind,
   RadarBlip,
   SkillId,
@@ -26,6 +27,9 @@ import { ActiveSpec, Kit, StatusApply } from '../data/tomes';
 import { compileKit, defaultPassives, heroAttachments, visualRanks } from './powerSystem';
 import { AttachmentId, HeroAnim, HeroModel, isHeroModelReady, preloadHeroModels } from './heroModel';
 import type { Physics } from './physics';
+import { buildAllPlaces, drawTv, type BuiltPlace } from './interiors';
+import { placeAt } from '../data/places';
+import type { MapData } from '../components/PhoneModal';
 import { COSMETIC_CATALOG } from '../data/cosmetics';
 import { createCityTextures } from './textures';
 
@@ -92,10 +96,14 @@ export interface EngineCallbacks {
   onGainRewards: (money: number, xp: number, destroyedPropDelta?: number, enemyDelta?: number) => void;
   onQuestComplete: (quest: QuestDefinition) => void;
   onInteractNpc: (npcId: string) => void;
+  /** an NPC was tapped / selected: show the action menu */
+  onNpcTapped: (npcId: string) => void;
+  /** texts arrive on the phone */
+  onPhoneMessage: (contactId: string, texts: string[], reply: string | null) => void;
   onDistrictChange: (district: DistrictInfo) => void;
   onComms: (msg: Omit<CommsMessage, 'id'>) => void;
   onEvent: (text: string, tone: 'cash' | 'xp' | 'skill' | 'mission' | 'alert') => void;
-  onToggleModal: (modal: 'skills' | 'shop' | 'missions') => void;
+  onToggleModal: (modal: 'skills' | 'shop' | 'missions' | 'phone') => void;
   onCrimeStopped: (title: string, xp: number, money: number) => void;
 }
 
@@ -268,6 +276,17 @@ export class GameEngine {
   private virtualDescendHeld = false;
   private virtualAttackHeld = false;
   private lookTouchId: number | null = null;
+  private lookTouchStart = { x: 0, y: 0, t: 0, moved: 0 };
+  // ---- indoor places, quest items, tap-to-walk ----
+  private places: BuiltPlace[] = [];
+  private inside: BuiltPlace | null = null;
+  private doorPrompt: { label: string; kind: 'enter' | 'leave'; placeId: string } | null = null;
+  private heldItems: { id: string; name: string }[] = [];
+  private autoWalk: { npcId: string; onArrive: () => void } | null = null;
+  private tvTimer = 0;
+  private tvIndex = 0;
+  private sun: THREE.DirectionalLight | null = null;
+  private raycaster = new THREE.Raycaster();
   private lastLookTouchX = 0;
   private lastLookTouchY = 0;
   private isPortraitViewport = false;
@@ -358,6 +377,8 @@ export class GameEngine {
       sun.shadow.bias = -0.0005;
     }
     this.scene.add(sun);
+    this.scene.add(sun.target);
+    this.sun = sun;
 
     const fill = new THREE.DirectionalLight(0x7dd3fc, 0.45);
     fill.position.set(-60, 35, -55);
@@ -369,10 +390,16 @@ export class GameEngine {
     this.city = buildCityWorld(textures);
     this.scene.add(this.city.group);
     this.city.updateNpcMarkers(this.progression, null);
+    this.places = buildAllPlaces();
+    for (const pl of this.places) {
+      this.scene.add(pl.group);
+      this.scene.add(pl.doorMarker);
+      if (pl.tv) drawTv(pl.tv, 0);
+    }
     // physics engine (WASM) loads in the background; until then debris uses the simple fallback
     void import('./physics')
       .then(async (m) => {
-        if ((await m.initPhysics()) && !this.disposed) this.physics = new m.Physics(this.city.colliders);
+        if ((await m.initPhysics()) && !this.disposed) this.physics = new m.Physics([...this.city.colliders, ...this.places.flatMap((p) => p.colliders)]);
       })
       .catch(() => {});
 
@@ -525,11 +552,15 @@ export class GameEngine {
   }
 
   private syncWaypointBeacon() {
+    const s = this.inside ? 0.45 : 1;
+    this.waypointMesh.scale.set(s, this.inside ? 0.12 : 1, s);
     if (this.activeQuest && !this.activeQuest.completed) {
-      this.waypointMesh.position.set(this.activeQuest.waypoint.x, 0, this.activeQuest.waypoint.z);
+      const t = this.resolveTarget(this.activeQuest.waypoint);
+      this.waypointMesh.position.set(t.x, 0, t.z);
       this.waypointMesh.visible = true;
     } else if (this.storyGuideTarget) {
-      this.waypointMesh.position.set(this.storyGuideTarget.x, 0, this.storyGuideTarget.z);
+      const t = this.resolveTarget(this.storyGuideTarget);
+      this.waypointMesh.position.set(t.x, 0, t.z);
       this.waypointMesh.visible = true;
     } else {
       this.waypointMesh.visible = false;
@@ -538,7 +569,7 @@ export class GameEngine {
 
   private snapCameraBehindPlayer() {
     const portraitExtra = this.isPortraitViewport ? 2.4 : 0;
-    const camDist = (this.isFlying ? 9.4 : 7.4) + portraitExtra;
+    const camDist = this.inside ? (this.isPortraitViewport ? 5.2 : 4.4) : (this.isFlying ? 9.4 : 7.4) + portraitExtra;
     const camHeight = (this.isFlying ? 2.8 : 2.3) + (this.isPortraitViewport ? 0.55 : 0);
     const offsetX = Math.sin(this.cameraYaw) * Math.cos(this.cameraPitch) * camDist;
     const offsetY = Math.sin(this.cameraPitch) * camDist + camHeight;
@@ -558,9 +589,15 @@ export class GameEngine {
   }
 
   public resetHeroPositionForNewGame() {
-    this.playerPos.set(-19, 0, 15);
+    // the story starts at home: inside your apartment, next to the bed
+    const apt = this.places.find((p) => p.def.id === 'apartment');
+    this.inside = apt ?? null;
+    this.heldItems = [];
+    this.autoWalk = null;
+    if (apt) this.playerPos.set(apt.origin.x - 3, 0, apt.origin.z - 0.4);
+    else this.playerPos.set(-19, 0, 15);
     this.playerVel.set(0, 0, 0);
-    this.playerYaw = Math.atan2(3, 7);
+    this.playerYaw = Math.PI / 2;
     this.cameraYaw = this.playerYaw + Math.PI;
     this.cameraPitch = 0.24;
     this.manualLookCooldown = 0;
@@ -589,6 +626,8 @@ export class GameEngine {
     this.hp = this.maxHp;
     this.energy = this.maxEnergy;
     this.clearAllPowerEffects();
+    this.inside = null;
+    this.autoWalk = null;
     this.playerPos.set(-19, 0, 15);
     this.playerVel.set(0, 0, 0);
     this.playerYaw = Math.atan2(3, 7);
@@ -630,6 +669,232 @@ export class GameEngine {
     this.spawnDebrisBurst(x, 1.2, z, 20, 0xf59e0b);
   }
 
+  // =========================================================================
+  // INDOOR PLACES, QUEST ITEMS, TAP-TO-WALK
+  // =========================================================================
+
+  public get insidePlaceId(): string | null {
+    return this.inside?.def.id ?? null;
+  }
+
+  /** Enter / Leave button. */
+  public useDoor() {
+    if (this.isPaused || this.gameOver || !this.doorPrompt) return;
+    if (this.doorPrompt.kind === 'leave') this.leavePlace();
+    else this.enterPlace(this.doorPrompt.placeId);
+  }
+
+  public enterPlace(id: string) {
+    const pl = this.places.find((p) => p.def.id === id);
+    if (!pl) return;
+    this.inside = pl;
+    this.isFlying = false;
+    this.playerVel.set(0, 0, 0);
+    this.playerPos.set(pl.exit.x, 0, pl.exit.z - 0.6);
+    this.playerYaw = Math.PI; // face into the room
+    this.cameraYaw = 0;
+    this.cameraPitch = 0.3;
+    this.manualLookCooldown = 0;
+    this.heroRig.root.position.copy(this.playerPos);
+    this.snapCameraBehindPlayer();
+    soundEngine.playDash();
+    this.advanceObjectiveWhere((o) => o.targetKind === 'enter_place' && (!o.targetPlaceId || o.targetPlaceId === id));
+    this.syncWaypointBeacon();
+    this.emitHud();
+  }
+
+  public leavePlace() {
+    const pl = this.inside;
+    if (!pl) return;
+    this.inside = null;
+    const d = pl.def.door;
+    this.playerVel.set(0, 0, 0);
+    this.playerPos.set(d.x + Math.sin(d.yaw) * 3, 0, d.z + Math.cos(d.yaw) * 3);
+    this.playerYaw = d.yaw;
+    this.cameraYaw = d.yaw + Math.PI;
+    this.cameraPitch = 0.24;
+    this.manualLookCooldown = 0;
+    this.heroRig.root.position.copy(this.playerPos);
+    this.snapCameraBehindPlayer();
+    soundEngine.playDash();
+    this.lastDistrictId = '';
+    this.advanceObjectiveWhere((o) => o.targetKind === 'leave_place' && (!o.targetPlaceId || o.targetPlaceId === pl.def.id));
+    this.syncWaypointBeacon();
+    this.emitHud();
+  }
+
+  /** Where a world point is reachable from here: a room's street door, the exit, or the point itself. */
+  private resolveTarget(pt: { x: number; z: number }): { x: number; z: number } {
+    const target = placeAt(pt.x, pt.z);
+    if (this.inside) {
+      if (target && target.id === this.inside.def.id) return pt;
+      return this.inside.exit;
+    }
+    if (target) return { x: target.door.x, z: target.door.z };
+    return pt;
+  }
+
+  private get activeColliders() {
+    return this.inside ? this.inside.colliders : this.city.colliders;
+  }
+
+  public hasItem(id: string) {
+    return this.heldItems.some((i) => i.id === id);
+  }
+
+  /** What the hero can hand this NPC right now (for the Give action). */
+  public giveableItemFor(npcId: string): { id: string; name: string } | null {
+    const obj = this.activeQuest?.objectives.find(
+      (o) => o.targetKind === 'give_npc' && o.targetNpcId === npcId && o.current < o.required && o.item && this.hasItem(o.item),
+    );
+    if (!obj) return null;
+    return this.heldItems.find((i) => i.id === obj.item) ?? null;
+  }
+
+  public giveItemToNpc(npcId: string): boolean {
+    const item = this.giveableItemFor(npcId);
+    if (!item) return false;
+    this.heldItems = this.heldItems.filter((i) => i.id !== item.id);
+    soundEngine.playPickup();
+    this.callbacks.onEvent(`Gave: ${item.name}`, 'mission');
+    this.advanceObjectiveWhere((o) => o.targetKind === 'give_npc' && o.targetNpcId === npcId && o.item === item.id);
+    this.emitHud();
+    return true;
+  }
+
+  public notifyPhoneOpened() {
+    this.advanceObjectiveWhere((o) => o.targetKind === 'open_phone');
+    this.emitHud();
+  }
+
+  public notifyPhoneReply(contactId: string) {
+    this.advanceObjectiveWhere((o) => o.targetKind === 'phone_reply' && (!o.contactId || o.contactId === contactId));
+    this.emitHud();
+  }
+
+  public distanceToNpc(npcId: string): number {
+    const npc = this.city.npcs.find((n) => n.def.id === npcId);
+    if (!npc) return Infinity;
+    return Math.hypot(npc.def.position.x - this.playerPos.x, npc.def.position.z - this.playerPos.z);
+  }
+
+  /** Walk the hero up to an NPC in the same space, then run `onArrive`. False if they're somewhere else. */
+  public walkToNpc(npcId: string, onArrive: () => void): boolean {
+    const npc = this.city.npcs.find((n) => n.def.id === npcId);
+    if (!npc) return false;
+    const npcPlace = placeAt(npc.def.position.x, npc.def.position.z);
+    if ((npcPlace?.id ?? null) !== (this.inside?.def.id ?? null)) return false;
+    if (this.distanceToNpc(npcId) < 2.6) {
+      onArrive();
+      return true;
+    }
+    this.autoWalk = { npcId, onArrive };
+    return true;
+  }
+
+  /** Static + live data for the phone map. */
+  public getMapData(): MapData {
+    const r = this.city.worldRadius;
+    const doors = this.places.map((p) => ({ x: p.def.door.x, z: p.def.door.z, name: p.def.short, full: p.def.name }));
+    const people = this.city.npcs.map((n) => {
+      const pos = this.resolveOutdoor(n.def.position);
+      return { x: pos.x, z: pos.z, name: n.def.name.replace(/^(Dr\.|Capt\.)\s*/, '').split(' ')[0], main: n.markerMode === 'main' || n.markerMode === 'objective' };
+    });
+    const target = this.activeQuest && !this.activeQuest.completed ? this.activeQuest.waypoint : this.storyGuideTarget;
+    return {
+      minX: -r - 8,
+      maxX: r + 8,
+      minZ: -r - 8,
+      maxZ: 96,
+      buildings: this.city.colliders
+        .filter((b) => b.maxX - b.minX < 60 && b.maxZ - b.minZ < 60)
+        .map((b) => ({ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2, w: b.maxX - b.minX - 0.7, d: b.maxZ - b.minZ - 0.7 })),
+      roads: this.city.roads,
+      doors,
+      people,
+      objective: target ? this.resolveOutdoor(target) : null,
+    };
+  }
+
+  private goalDistance(): number | null {
+    const target = this.activeQuest && !this.activeQuest.completed ? this.activeQuest.waypoint : this.storyGuideTarget;
+    if (!target) return null;
+    const t = this.resolveTarget(target);
+    let d = Math.hypot(t.x - this.playerPos.x, t.z - this.playerPos.z);
+    // inside a room heading out: add the street leg from the door
+    if (this.inside && placeAt(target.x, target.z)?.id !== this.inside.def.id) {
+      const door = this.inside.def.door;
+      const out = this.resolveOutdoor(target);
+      d += Math.hypot(out.x - door.x, out.z - door.z);
+    }
+    return Math.round(d);
+  }
+
+  /** Outdoor map position of a point (rooms map to their street door). */
+  private resolveOutdoor(pt: { x: number; z: number }) {
+    const pl = placeAt(pt.x, pt.z);
+    return pl ? { x: pl.door.x, z: pl.door.z } : { x: pt.x, z: pt.z };
+  }
+
+  /** Name of the place an NPC is in (for "find them at…" hints). */
+  public npcWhereabouts(npcId: string): string | null {
+    const npc = this.city.npcs.find((n) => n.def.id === npcId);
+    if (!npc) return null;
+    return placeAt(npc.def.position.x, npc.def.position.z)?.name ?? getDistrictAt(npc.def.position.x, npc.def.position.z).name;
+  }
+
+  private advanceObjectiveWhere(pred: (o: QuestObjectiveState) => boolean) {
+    if (!this.activeQuest || this.activeQuest.completed) return;
+    let changed = false;
+    for (const obj of this.activeQuest.objectives) {
+      if (pred(obj) && obj.current < obj.required) {
+        obj.current += 1;
+        changed = true;
+      }
+    }
+    if (changed) this.checkQuestStepCompletion();
+  }
+
+  private tapAt(clientX: number, clientY: number) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const meshes = this.city.npcs.map((n) => n.mesh);
+    const hits = this.raycaster.intersectObjects(meshes, true);
+    if (!hits.length || hits[0].distance > 40) return;
+    let o: THREE.Object3D | null = hits[0].object;
+    while (o && !meshes.includes(o as THREE.Group)) o = o.parent;
+    const npc = this.city.npcs.find((n) => n.mesh === o);
+    if (npc) this.callbacks.onNpcTapped(npc.def.id);
+  }
+
+  private updatePlacesAndDoors(dt: number) {
+    // TV news loop in any room with a TV you're in
+    if (this.inside?.tv) {
+      this.tvTimer += dt;
+      if (this.tvTimer > 5) {
+        this.tvTimer = 0;
+        this.tvIndex++;
+        drawTv(this.inside.tv, this.tvIndex);
+      }
+    }
+    let prompt: typeof this.doorPrompt = null;
+    if (this.inside) {
+      if (Math.hypot(this.inside.exit.x - this.playerPos.x, this.inside.exit.z - this.playerPos.z) < 1.9) {
+        prompt = { label: 'Leave', kind: 'leave', placeId: this.inside.def.id };
+      }
+    } else if (this.playerPos.y < 2) {
+      for (const pl of this.places) {
+        if (Math.hypot(pl.def.door.x - this.playerPos.x, pl.def.door.z - this.playerPos.z) < 2.4) {
+          prompt = { label: `Enter ${pl.def.name}`, kind: 'enter', placeId: pl.def.id };
+          break;
+        }
+      }
+    }
+    this.doorPrompt = prompt;
+    for (const pl of this.places) pl.doorMarker.rotation.y = pl.def.door.yaw;
+  }
+
   public startQuest(quest: QuestDefinition, stepIndex = 0) {
     this.clearQuestEntities();
     this.currentQuestDef = quest;
@@ -643,6 +908,11 @@ export class GameEngine {
       if (obj.targetKind === 'talk_npc' && obj.targetNpcId === npcId && obj.current < obj.required) {
         obj.current = obj.required;
         changed = true;
+        if (obj.grantItem && !this.hasItem(obj.grantItem.id)) {
+          this.heldItems.push({ ...obj.grantItem });
+          soundEngine.playPickup();
+          this.callbacks.onEvent(`Got: ${obj.grantItem.name}`, 'mission');
+        }
       }
     }
     if (changed) {
@@ -686,7 +956,7 @@ export class GameEngine {
   }
 
   public toggleFlightFromHud() {
-    if (this.isPaused || this.gameOver) return;
+    if (this.isPaused || this.gameOver || this.inside) return;
     soundEngine.unlock();
     this.toggleFlight();
   }
@@ -761,12 +1031,15 @@ export class GameEngine {
       recommendedLevel: quest.recommendedLevel ?? 1,
     };
 
-    this.waypointMesh.position.set(step.waypoint.x, 0, step.waypoint.z);
-    this.waypointMesh.visible = true;
+    this.syncWaypointBeacon();
 
     if (step.commsOnStart) {
       soundEngine.playCommsChirp();
       this.callbacks.onComms(step.commsOnStart);
+    }
+    if (step.phoneOnStart) {
+      soundEngine.playCommsChirp();
+      this.callbacks.onPhoneMessage(step.phoneOnStart.contactId, step.phoneOnStart.texts, step.phoneOnStart.reply ?? null);
     }
 
     // Spawn enemies, boss & destructible props for this step
@@ -857,8 +1130,9 @@ export class GameEngine {
   }
 
   private findSafeSpot(x: number, z: number): { x: number; z: number } {
-    let sx = Math.max(-82, Math.min(82, x));
-    let sz = Math.max(-78, Math.min(62, z));
+    const R = this.city.worldRadius - 4;
+    let sx = Math.max(-R, Math.min(R, x));
+    let sz = Math.max(-R, Math.min(54, z));
     for (let attempt = 0; attempt < 8; attempt++) {
       let blocked = false;
       for (const b of this.city.colliders) {
@@ -869,8 +1143,8 @@ export class GameEngine {
       }
       if (!blocked) return { x: sx, z: sz };
       const angle = attempt * 0.9;
-      sx = Math.max(-82, Math.min(82, x + Math.cos(angle) * (4 + attempt * 2)));
-      sz = Math.max(-78, Math.min(62, z + Math.sin(angle) * (4 + attempt * 2)));
+      sx = Math.max(-R, Math.min(R, x + Math.cos(angle) * (4 + attempt * 2)));
+      sz = Math.max(-R, Math.min(54, z + Math.sin(angle) * (4 + attempt * 2)));
     }
     return { x: sx, z: sz };
   }
@@ -1050,6 +1324,7 @@ export class GameEngine {
     this.lookTouchId = touch.identifier;
     this.lastLookTouchX = touch.clientX;
     this.lastLookTouchY = touch.clientY;
+    this.lookTouchStart = { x: touch.clientX, y: touch.clientY, t: performance.now(), moved: 0 };
   }
 
   private handleTouchMove(e: TouchEvent) {
@@ -1060,6 +1335,7 @@ export class GameEngine {
         e.preventDefault();
         const dx = t.clientX - this.lastLookTouchX;
         const dy = t.clientY - this.lastLookTouchY;
+        this.lookTouchStart.moved += Math.abs(dx) + Math.abs(dy);
         this.lastLookTouchX = t.clientX;
         this.lastLookTouchY = t.clientY;
         this.cameraYaw -= dx * 0.0055;
@@ -1078,6 +1354,8 @@ export class GameEngine {
     for (let i = 0; i < e.changedTouches.length; i++) {
       if (e.changedTouches[i].identifier === this.lookTouchId) {
         this.lookTouchId = null;
+        const st = this.lookTouchStart;
+        if (st.moved < 12 && performance.now() - st.t < 350 && !this.isPaused) this.tapAt(st.x, st.y);
         break;
       }
     }
@@ -1099,6 +1377,10 @@ export class GameEngine {
       this.callbacks.onToggleModal('missions');
       return;
     }
+    if (code === 'KeyP') {
+      this.callbacks.onToggleModal('phone');
+      return;
+    }
 
     if (this.isPaused || this.gameOver) return;
     soundEngine.unlock();
@@ -1106,7 +1388,11 @@ export class GameEngine {
     this.keys.add(code);
 
     if (code === 'KeyT' && this.nearbyNpc) {
-      this.callbacks.onInteractNpc(this.nearbyNpc.npcId);
+      this.callbacks.onNpcTapped(this.nearbyNpc.npcId);
+      return;
+    }
+    if ((code === 'KeyG' || code === 'Enter') && this.doorPrompt) {
+      this.useDoor();
       return;
     }
     if (code === 'KeyE') {
@@ -1142,6 +1428,7 @@ export class GameEngine {
     if (this.isPaused || this.gameOver) return;
     soundEngine.unlock();
     if (!this.pointerLocked) {
+      this.tapAt(e.clientX, e.clientY);
       this.requestPointerLock();
       return;
     }
@@ -2834,8 +3121,9 @@ export class GameEngine {
           // tow truck magic: back into its lane at the far end of the street
           car.mesh.quaternion.identity();
           car.mesh.rotation.set(0, yaw, 0);
-          if (car.axis === 'x') car.mesh.position.set(-car.direction * car.limit, 0.05, car.laneCoord);
-          else car.mesh.position.set(car.laneCoord, 0.05, -car.direction * car.limit);
+          const start = car.direction > 0 ? car.min ?? -car.limit : car.max ?? car.limit;
+          if (car.axis === 'x') car.mesh.position.set(start, 0.05, car.laneCoord);
+          else car.mesh.position.set(car.laneCoord, 0.05, start);
           car.wrecked = false;
         },
       });
@@ -2920,15 +3208,14 @@ export class GameEngine {
     if (!this.activeQuest || this.activeQuest.completed) return;
     const hasReach = this.activeQuest.objectives.some((o) => o.targetKind === 'reach' && o.current < o.required);
     if (!hasReach) return;
-    const d = Math.hypot(
-      this.activeQuest.waypoint.x - this.playerPos.x,
-      this.activeQuest.waypoint.z - this.playerPos.z,
-    );
-    if (d < 4.5) this.advanceObjective('reach');
+    const wp = this.activeQuest.waypoint;
+    if ((placeAt(wp.x, wp.z)?.id ?? null) !== (this.inside?.def.id ?? null)) return;
+    const d = Math.hypot(wp.x - this.playerPos.x, wp.z - this.playerPos.z);
+    if (d < (this.inside ? 1.6 : 4.5)) this.advanceObjective('reach');
   }
 
   private updateCrimes(dt: number) {
-    if (!this.crimesEnabled) return;
+    if (!this.crimesEnabled || this.inside) return;
 
     // Spawn new crimes around the hero (2-3 at a time)
     this.crimeSpawnTimer -= dt;
@@ -3113,6 +3400,7 @@ export class GameEngine {
       this.updateZones(dt);
       this.updateProjectiles(dt);
       this.updateNearbyNpcAndDistrict();
+      this.updatePlacesAndDoors(dt);
       this.updateReachObjectives();
       this.updateCrimes(dt);
     }
@@ -3271,6 +3559,29 @@ export class GameEngine {
       moveZ += rightZ * this.virtualMoveX;
     }
 
+    if (this.autoWalk) {
+      if (Math.hypot(moveX, moveZ) > 0.05) {
+        this.autoWalk = null; // player took over
+      } else {
+        const npc = this.city.npcs.find((n) => n.def.id === this.autoWalk!.npcId);
+        if (!npc) this.autoWalk = null;
+        else {
+          const dx = npc.def.position.x - this.playerPos.x;
+          const dz = npc.def.position.z - this.playerPos.z;
+          const dist = Math.hypot(dx, dz);
+          if (dist < 2.3) {
+            const cb = this.autoWalk.onArrive;
+            this.autoWalk = null;
+            this.playerYaw = Math.atan2(dx, dz);
+            cb();
+          } else {
+            moveX = (dx / dist) * 0.75;
+            moveZ = (dz / dist) * 0.75;
+          }
+        }
+      }
+    }
+
     const inputLen = Math.hypot(moveX, moveZ);
     const analogMag = Math.min(1, inputLen);
     if (inputLen > 0.01) {
@@ -3327,6 +3638,7 @@ export class GameEngine {
     } else {
       if (spaceJustPressed) {
         if (this.isGrounded) {
+          this.advanceObjective('jump');
           this.playerVel.y = 12.6 * Math.sqrt(pk.jumpMul);
           this.isGrounded = false;
           this.hasDoubleJumped = false;
@@ -3351,15 +3663,24 @@ export class GameEngine {
     }
 
     // Integrate & resolve building collisions
-    const nextX = Math.max(-this.city.worldRadius, Math.min(this.city.worldRadius, this.playerPos.x + this.playerVel.x * dt));
-    const nextZ = Math.max(-this.city.worldRadius, Math.min(64, this.playerPos.z + this.playerVel.z * dt));
+    const bx = this.inside?.bounds;
+    const nextX = bx
+      ? Math.max(bx.minX, Math.min(bx.maxX, this.playerPos.x + this.playerVel.x * dt))
+      : Math.max(-this.city.worldRadius, Math.min(this.city.worldRadius, this.playerPos.x + this.playerVel.x * dt));
+    const nextZ = bx
+      ? Math.max(bx.minZ, Math.min(bx.maxZ, this.playerPos.z + this.playerVel.z * dt))
+      : Math.max(-this.city.worldRadius, Math.min(64, this.playerPos.z + this.playerVel.z * dt));
     let nextY = this.playerPos.y + this.playerVel.y * dt;
+    if (bx && nextY > bx.h - 1.95) {
+      nextY = bx.h - 1.95; // bump your head on the ceiling
+      if (this.playerVel.y > 0) this.playerVel.y = 0;
+    }
 
     let resolvedX = nextX;
     let resolvedZ = nextZ;
     let roofFloor = 0;
 
-    for (const b of this.city.colliders) {
+    for (const b of this.activeColliders) {
       const insideX = resolvedX >= b.minX - 0.55 && resolvedX <= b.maxX + 0.55;
       const insideZ = resolvedZ >= b.minZ - 0.55 && resolvedZ <= b.maxZ + 0.55;
       if (insideX && insideZ) {
@@ -3936,14 +4257,17 @@ export class GameEngine {
     // Moving traffic cars
     for (const car of this.city.traffic) {
       if (car.wrecked) continue;
+      const lo = car.min ?? -car.limit;
+      const hi = car.max ?? car.limit;
+      const p = car.mesh.position;
       if (car.axis === 'x') {
-        car.mesh.position.x += car.direction * car.speed * dt;
-        if (car.mesh.position.x > car.limit) car.mesh.position.x = -car.limit;
-        if (car.mesh.position.x < -car.limit) car.mesh.position.x = car.limit;
+        p.x += car.direction * car.speed * dt;
+        if (p.x > hi) p.x = lo;
+        if (p.x < lo) p.x = hi;
       } else {
-        car.mesh.position.z += car.direction * car.speed * dt;
-        if (car.mesh.position.z > car.limit) car.mesh.position.z = -car.limit;
-        if (car.mesh.position.z < -car.limit) car.mesh.position.z = car.limit;
+        p.z += car.direction * car.speed * dt;
+        if (p.z > hi) p.z = lo;
+        if (p.z < lo) p.z = hi;
       }
     }
 
@@ -3958,6 +4282,10 @@ export class GameEngine {
 
     // 28 Strolling Civilians (flee enemies, cheer for hero!)
     for (const civ of this.city.civilians) {
+      // far-away pedestrians: hide and skip (saves draw calls on phones)
+      const far = Math.abs(civ.position.x - this.playerPos.x) > 90 || Math.abs(civ.position.z - this.playerPos.z) > 90;
+      civ.mesh.visible = !far && !this.inside;
+      if (far || this.inside) continue;
       if (civ.cheerTimer > 0) {
         civ.cheerTimer -= dt;
         civ.leftArm.rotation.x = -2.6 + Math.sin(this.elapsedTime * 14 + civ.phase) * 0.35;
@@ -4021,8 +4349,8 @@ export class GameEngine {
 
   private updateNearbyNpcAndDistrict() {
     // District detection banner
-    const distInfo = getDistrictAt(this.playerPos.x, this.playerPos.z);
-    if (distInfo.id !== this.lastDistrictId) {
+    const distInfo = this.inside ? DISTRICTS[this.inside.def.district] : getDistrictAt(this.playerPos.x, this.playerPos.z);
+    if (!this.inside && distInfo.id !== this.lastDistrictId) {
       this.lastDistrictId = distInfo.id;
       this.callbacks.onDistrictChange(distInfo);
     }
@@ -4110,7 +4438,8 @@ export class GameEngine {
 
   private updateCamera(dt: number) {
     const portraitExtra = this.isPortraitViewport ? 2.4 : 0;
-    const camDist = (this.isFlying ? 9.4 : 7.4) + portraitExtra;
+    let camDist = (this.isFlying ? 9.4 : 7.4) + portraitExtra;
+    if (this.inside) camDist = this.isPortraitViewport ? 5.2 : 4.4;
     const camHeight = (this.isFlying ? 2.8 : 2.3) + (this.isPortraitViewport ? 0.55 : 0);
     const offsetX = Math.sin(this.cameraYaw) * Math.cos(this.cameraPitch) * camDist;
     const offsetY = Math.sin(this.cameraPitch) * camDist + camHeight;
@@ -4119,13 +4448,50 @@ export class GameEngine {
     const shakeX = this.shakeIntensity > 0.01 ? (Math.random() - 0.5) * this.shakeIntensity : 0;
     const shakeY = this.shakeIntensity > 0.01 ? (Math.random() - 0.5) * this.shakeIntensity : 0;
 
-    const desiredX = this.playerPos.x + offsetX + shakeX;
-    const desiredY = Math.max(1.2, this.playerPos.y + offsetY + shakeY);
-    const desiredZ = this.playerPos.z + offsetZ;
+    let desiredX = this.playerPos.x + offsetX + shakeX;
+    let desiredY = Math.max(1.2, this.playerPos.y + offsetY + shakeY);
+    let desiredZ = this.playerPos.z + offsetZ;
+    if (!this.inside && !this.isFlying) {
+      // pull the camera in front of walls so buildings never block the hero
+      const cols = this.city.colliders;
+      const px = this.playerPos.x;
+      const pz = this.playerPos.z;
+      const py = this.playerPos.y + 1.6;
+      let k = 1;
+      for (; k > 0.2; k -= 0.08) {
+        const cx = px + (desiredX - px) * k;
+        const cz = pz + (desiredZ - pz) * k;
+        const cy = py + (desiredY - py) * k;
+        let hit = false;
+        for (const b of cols) {
+          if (cx > b.minX - 0.3 && cx < b.maxX + 0.3 && cz > b.minZ - 0.3 && cz < b.maxZ + 0.3 && cy < b.height) {
+            hit = true;
+            break;
+          }
+        }
+        if (!hit) break;
+      }
+      if (k < 1) {
+        desiredX = px + (desiredX - px) * k;
+        desiredZ = pz + (desiredZ - pz) * k;
+        desiredY = py + (desiredY - py) * k;
+      }
+    }
+    if (this.inside) {
+      // keep the camera inside the room
+      const b = this.inside.bounds;
+      desiredX = Math.max(b.minX - 0.1, Math.min(b.maxX + 0.1, desiredX));
+      desiredZ = Math.max(b.minZ - 0.1, Math.min(b.maxZ + 0.1, desiredZ));
+      desiredY = Math.min(b.h - 0.25, desiredY);
+    }
     const fwdX = -Math.sin(this.cameraYaw);
     const fwdZ = -Math.cos(this.cameraYaw);
 
     this.camera.position.lerp(_tmpVec.set(desiredX, desiredY, desiredZ), Math.min(1, dt * 14));
+    if (this.sun) {
+      this.sun.position.set(this.playerPos.x + 58, 92, this.playerPos.z + 46);
+      this.sun.target.position.set(this.playerPos.x, 0, this.playerPos.z);
+    }
     this.camera.lookAt(
       this.playerPos.x + fwdX * 1.4,
       this.playerPos.y + 1.65,
@@ -4169,17 +4535,11 @@ export class GameEngine {
 
     // Active Quest Waypoint OR Guided Story NPC Waypoint
     if (this.activeQuest && !this.activeQuest.completed) {
-      radarBlips.push({
-        dx: this.activeQuest.waypoint.x - this.playerPos.x,
-        dz: this.activeQuest.waypoint.z - this.playerPos.z,
-        kind: 'objective',
-      });
+      const t = this.resolveTarget(this.activeQuest.waypoint);
+      radarBlips.push({ dx: t.x - this.playerPos.x, dz: t.z - this.playerPos.z, kind: 'objective' });
     } else if (this.storyGuideTarget) {
-      radarBlips.push({
-        dx: this.storyGuideTarget.x - this.playerPos.x,
-        dz: this.storyGuideTarget.z - this.playerPos.z,
-        kind: 'objective',
-      });
+      const t = this.resolveTarget(this.storyGuideTarget);
+      radarBlips.push({ dx: t.x - this.playerPos.x, dz: t.z - this.playerPos.z, kind: 'objective' });
     }
 
     // Street crimes
@@ -4259,7 +4619,9 @@ export class GameEngine {
       isAirborne: !this.isGrounded,
       comboCount: this.comboCount,
       phoenixReady: false,
-      currentDistrict: getDistrictAt(this.playerPos.x, this.playerPos.z),
+      currentDistrict: this.inside
+        ? { ...DISTRICTS[this.inside.def.district], name: this.inside.def.name }
+        : getDistrictAt(this.playerPos.x, this.playerPos.z),
       playerPos: { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
       playerYaw: this.playerYaw,
       cameraYaw: this.cameraYaw,
@@ -4286,6 +4648,10 @@ export class GameEngine {
       buffName: this.buff ? this.buff.spec.name : this.reactorTimer > 0 ? 'Reactor' : null,
       buffLeft: this.buff ? Math.ceil(this.buff.t) : Math.ceil(this.reactorTimer),
       canFly: this.kit.passives.canFly,
+      place: this.inside ? { id: this.inside.def.id, name: this.inside.def.name } : null,
+      doorPrompt: this.doorPrompt ? { label: this.doorPrompt.label, kind: this.doorPrompt.kind } : null,
+      items: this.heldItems.map((i) => ({ ...i })),
+      goalDistance: this.goalDistance(),
     };
 
     this.callbacks.onHudUpdate(snapshot);

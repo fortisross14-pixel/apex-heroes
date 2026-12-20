@@ -15,6 +15,8 @@ interface NpcDialogueModalProps {
   progression: PlayerProgression;
   activeQuest: ActiveQuestState | null;
   justCompletedTalkStep: boolean;
+  /** scripted lines for this conversation (quest talk objectives) */
+  customLines?: string[] | null;
   onAcceptQuest: (quest: QuestDefinition) => void;
   onOpenSkills: () => void;
   onClose: () => void;
@@ -25,6 +27,7 @@ export const NpcDialogueModal: React.FC<NpcDialogueModalProps> = ({
   progression,
   activeQuest,
   justCompletedTalkStep,
+  customLines,
   onAcceptQuest,
   onOpenSkills,
   onClose,
@@ -35,7 +38,9 @@ export const NpcDialogueModal: React.FC<NpcDialogueModalProps> = ({
     activeQuest?.questId ?? null,
   );
 
-  const lines: string[] = contextualQuest
+  const lines: string[] = customLines?.length
+    ? customLines
+    : contextualQuest
     ? contextualQuest.npcDialogue
     : justCompletedTalkStep
       ? [

@@ -7,7 +7,9 @@ import { MissionsModal } from './components/MissionsModal';
 import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { PowersModal } from './components/PowersModal';
 import { StoryIntroModal } from './components/StoryIntroModal';
-import { HomeScene } from './components/HomeScene';
+import { PhoneModal } from './components/PhoneModal';
+import { NpcActionSheet } from './components/NpcActionSheet';
+import { addMessages, answer, contactForSpeaker, emptyPhone, markRead, REPLIES, startingPhone, unreadCount } from './data/phone';
 import { TitleOverlay } from './components/TitleOverlay';
 import { TouchControls } from './components/TouchControls';
 import { DISTRICTS } from './data/districts';
@@ -62,6 +64,7 @@ function createFreshProgression(profile: HeroProfile = DEFAULT_HERO_PROFILE): Pl
     money: 150,
     skillRanks: {},
     powers: emptyPowers(),
+    phone: startingPhone(),
     ownedCosmetics: ['suit_rookie', 'head_bare', 'back_none', 'aura_cyan'],
     equippedCosmetics: {
       suit: 'suit_rookie',
@@ -96,6 +99,7 @@ function loadSavedProgression(): { prog: PlayerProgression; hasSave: boolean } {
       ownedCosmetics: parsed.ownedCosmetics ?? fresh.ownedCosmetics,
       completedQuestIds: parsed.completedQuestIds ?? [],
       visitedDistricts: parsed.visitedDistricts ?? ['brick_quarter'],
+      phone: parsed.phone ?? (parsed.prologueDone ? emptyPhone() : startingPhone()),
       saveVersion: SAVE_VERSION,
     };
     // v4 saves: map the old strains onto tomes and refund every point
@@ -144,9 +148,13 @@ const INITIAL_HUD: HudSnapshot = {
   buffName: null,
   buffLeft: 0,
   canFly: false,
+  place: null,
+  doorPrompt: null,
+  items: [],
+  goalDistance: null,
 };
 
-type ActiveModal = 'none' | 'skills' | 'shop' | 'missions' | 'npc';
+type ActiveModal = 'none' | 'skills' | 'shop' | 'missions' | 'npc' | 'phone' | 'npc_actions';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -162,13 +170,17 @@ export default function App() {
   const touchModeRef = useRef(touchMode);
   touchModeRef.current = touchMode;
 
-  const [screen, setScreen] = useState<'title' | 'home' | 'origin' | 'intro' | 'playing'>('title');
+  const [screen, setScreen] = useState<'title' | 'origin' | 'intro' | 'playing'>('title');
+  const [actionNpcId, setActionNpcId] = useState<string | null>(null);
+  const [talkLines, setTalkLines] = useState<string[] | null>(null);
   const [flash, setFlash] = useState(false);
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
   const [activeNpcId, setActiveNpcId] = useState<string | null>(null);
   const [justCompletedTalkStep, setJustCompletedTalkStep] = useState(false);
 
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const hudRef = useRef(hud);
+  hudRef.current = hud;
   const [events, setEvents] = useState<FloatingEventNotice[]>([]);
   const [commsMessage, setCommsMessage] = useState<CommsMessage | null>(null);
   const [districtBanner, setDistrictBanner] = useState<DistrictInfo | null>(null);
@@ -202,6 +214,12 @@ export default function App() {
   );
 
   const pushComms = useCallback((msg: Omit<CommsMessage, 'id'>) => {
+    // every radio/comms line is also kept in the phone's message history
+    setProgression((prev) => {
+      const cid = contactForSpeaker(msg.speaker);
+      const phone = addMessages(prev.phone ?? emptyPhone(), cid, [msg.text]);
+      return { ...prev, phone: { threads: phone.threads.map((t) => (t.contactId === cid ? { ...t, unread: Math.max(0, t.unread - 1) } : t)) } };
+    });
     const id = commsIdRef.current++;
     setCommsMessage({ ...msg, id });
     if (commsTimerRef.current) window.clearTimeout(commsTimerRef.current);
@@ -305,6 +323,14 @@ export default function App() {
           });
         }
       },
+      onNpcTapped: (npcId) => {
+        setActionNpcId(npcId);
+        setActiveModal((cur) => (cur === 'none' ? 'npc_actions' : cur));
+      },
+      onPhoneMessage: (contactId, texts, reply) => {
+        setProgression((prev) => ({ ...prev, phone: addMessages(prev.phone ?? emptyPhone(), contactId, texts, reply) }));
+        pushEvent('📱 New message', 'mission');
+      },
       onInteractNpc: (npcId) => {
         const completedTalk = engineRef.current?.completeNpcTalkObjective(npcId) ?? false;
         setJustCompletedTalkStep(completedTalk);
@@ -322,6 +348,7 @@ export default function App() {
       onEvent: (text, tone) => pushEvent(text, tone),
       onToggleModal: (modal) => {
         setActiveModal((cur) => (cur === modal ? 'none' : modal));
+        if (modal === 'phone') engineRef.current?.notifyPhoneOpened();
       },
       onCrimeStopped: (title, xp, money) => {
         awardProgress(money, xp);
@@ -410,7 +437,7 @@ export default function App() {
   const handleContinueGame = () => {
     soundEngine.unlock();
     if (!progression.prologueDone) {
-      setScreen('home');
+      startPrologue({ ...progression, phone: startingPhone() });
       return;
     }
     setScreen('playing');
@@ -428,7 +455,7 @@ export default function App() {
     } catch {
       // Ignore storage errors
     }
-    setScreen('home');
+    startPrologue(fresh);
   };
 
   const buildAwakenedProgression = (prev: PlayerProgression, choice: OriginChoice): PlayerProgression => {
@@ -452,6 +479,45 @@ export default function App() {
     engineRef.current?.syncProgression(next, true);
     engineRef.current?.resetHeroPositionForNewGame();
     setScreen('intro');
+  };
+
+  // ---------------- phone & character actions ----------------
+  const openPhone = () => {
+    setActiveModal('phone');
+    engineRef.current?.notifyPhoneOpened();
+  };
+
+  const handlePhoneReply = (contactId: string, idx: number) => {
+    const thread = progressionRef.current.phone.threads.find((t) => t.contactId === contactId);
+    if (!thread?.pendingReply || !REPLIES[thread.pendingReply]) return;
+    setProgression((prev) => ({ ...prev, phone: answer(prev.phone, contactId, idx) }));
+    soundEngine.playCommsChirp();
+    engineRef.current?.notifyPhoneReply(contactId);
+  };
+
+  const openTalk = (npcId: string) => {
+    const obj = engineRef.current
+      ? hudRef.current.activeQuest?.objectives.find((o) => o.targetKind === 'talk_npc' && o.targetNpcId === npcId && o.current < o.required)
+      : undefined;
+    const completedTalk = engineRef.current?.completeNpcTalkObjective(npcId) ?? false;
+    setTalkLines(completedTalk && obj?.talkLines ? obj.talkLines : null);
+    setJustCompletedTalkStep(completedTalk);
+    setActiveNpcId(npcId);
+    setActiveModal('npc');
+  };
+
+  const runNpcAction = (npcId: string, action: 'talk' | 'give') => {
+    const eng = engineRef.current;
+    if (!eng) return;
+    setActiveModal('none');
+    const act = () => {
+      if (action === 'talk') openTalk(npcId);
+      else eng.giveItemToNpc(npcId);
+    };
+    if (!eng.walkToNpc(npcId, act)) {
+      const npc = NPCS.find((n) => n.id === npcId);
+      pushEvent(`${npc?.name ?? 'They'} is at ${eng.npcWhereabouts(npcId) ?? 'another place'}`, 'alert');
+    }
   };
 
   const handleFinishIntro = () => {
@@ -514,6 +580,14 @@ export default function App() {
   };
 
   const activeNpcDef = activeNpcId ? NPCS.find((n) => n.id === activeNpcId) ?? null : null;
+  const actionNpc = actionNpcId ? NPCS.find((n) => n.id === actionNpcId) ?? null : null;
+  const actionHint = (() => {
+    if (!actionNpc) return null;
+    const objs = hud.activeQuest?.objectives ?? [];
+    if (objs.some((o) => o.targetNpcId === actionNpc.id && o.current < o.required)) return 'Part of your current job';
+    if (nextMainNpc?.id === actionNpc.id && !hud.activeQuest) return 'Has the next story mission';
+    return actionNpc.role;
+  })();
   const flightUnlocked = hud.canFly;
   const powersSafe = !hud.activeQuest && !hud.crimes.some((c) => c.active);
   const storyLead: StoryLeadInfo | null =
@@ -526,12 +600,7 @@ export default function App() {
           title: nextMainChapter.title,
           npcName: nextMainNpc.name,
           districtName: DISTRICTS[nextMainNpc.district].name,
-          distance: Math.round(
-            Math.hypot(
-              nextMainNpc.position.x - hud.playerPos.x,
-              nextMainNpc.position.z - hud.playerPos.z,
-            ),
-          ),
+          distance: hud.goalDistance ?? 0,
         }
       : null;
 
@@ -552,7 +621,6 @@ export default function App() {
       )}
 
       {/* Genesis awakening: strain, first power, name & look */}
-      {screen === 'home' && <HomeScene onHeadOut={() => startPrologue(progressionRef.current)} />}
 
       {screen === 'origin' && (
         <OriginModal
@@ -590,13 +658,13 @@ export default function App() {
           onOpenSkills={() => setActiveModal('skills')}
           onOpenShop={() => setActiveModal('shop')}
           onOpenMissions={() => setActiveModal('missions')}
+          onOpenPhone={openPhone}
+          unreadMessages={unreadCount(progression)}
+          onUseDoor={() => engineRef.current?.useDoor()}
           onTalkToNearbyNpc={() => {
             if (!hud.nearbyNpc) return;
-            const completedTalk =
-              engineRef.current?.completeNpcTalkObjective(hud.nearbyNpc.npcId) ?? false;
-            setJustCompletedTalkStep(completedTalk);
-            setActiveNpcId(hud.nearbyNpc.npcId);
-            setActiveModal('npc');
+            setActionNpcId(hud.nearbyNpc.npcId);
+            setActiveModal('npc_actions');
           }}
           onTriggerAbility={(slot) => engineRef.current?.triggerAbilityFromHud(slot)}
           onRespawn={() => {
@@ -659,6 +727,34 @@ export default function App() {
         />
       )}
 
+      {screen === 'playing' && activeModal === 'phone' && (
+        <PhoneModal
+          progression={progression}
+          hud={hud}
+          mapData={engineRef.current?.getMapData() ?? null}
+          onOpenThread={(id) => setProgression((prev) => ({ ...prev, phone: markRead(prev.phone, id) }))}
+          onReply={handlePhoneReply}
+          onOpenMissions={() => setActiveModal('missions')}
+          onOpenPowers={() => setActiveModal('skills')}
+          onClose={() => {
+            setActiveModal('none');
+            lockPointerIfDesktop();
+          }}
+        />
+      )}
+
+      {screen === 'playing' && activeModal === 'npc_actions' && actionNpc && (
+        <NpcActionSheet
+          npc={actionNpc}
+          hint={actionHint}
+          giveItem={engineRef.current?.giveableItemFor(actionNpc.id) ?? null}
+          far={(engineRef.current?.distanceToNpc(actionNpc.id) ?? 0) > 2.6}
+          onTalk={() => runNpcAction(actionNpc.id, 'talk')}
+          onGive={() => runNpcAction(actionNpc.id, 'give')}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
       {/* Contextual Sequential NPC Dialogue Modal */}
       {screen === 'playing' && activeModal === 'npc' && activeNpcDef && (
         <NpcDialogueModal
@@ -666,6 +762,7 @@ export default function App() {
           progression={progression}
           activeQuest={hud.activeQuest}
           justCompletedTalkStep={justCompletedTalkStep}
+          customLines={talkLines}
           onAcceptQuest={handleStartQuest}
           onOpenSkills={() => setActiveModal('skills')}
           onClose={() => {

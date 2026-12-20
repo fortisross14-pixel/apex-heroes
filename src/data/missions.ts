@@ -1,9 +1,16 @@
 import { PlayerProgression, QuestDefinition } from '../types/game';
+import { PLACE_INDEX, placeExit, placePoint } from './places';
+import { JULES_RUSH } from './phone';
 
 /**
  * Scene 0: you are still a regular courier. Learn to move, run and fight,
  * then the Genesis accident at the lab gives you your powers.
  */
+const APT_WINDOW = placePoint('apartment', 5.8, 0.4);
+const APT_EXIT = placeExit(PLACE_INDEX.apartment);
+const LAB_DOOR = { x: PLACE_INDEX.genesis_lab.door.x, z: PLACE_INDEX.genesis_lab.door.z };
+export const THORNE_LAB_SPOT = placePoint('genesis_lab', 2, 0.4);
+
 export const PROLOGUE_QUEST: QuestDefinition = {
   id: 'prologue',
   category: 'main',
@@ -21,37 +28,80 @@ export const PROLOGUE_QUEST: QuestDefinition = {
   rewardSkillPoints: 0,
   steps: [
     {
-      id: 'pro_step1',
-      title: 'Pick up the package',
-      instruction: 'Walk to the gold marker at Bell’s Market.',
+      id: 'pro_wake',
+      title: 'Morning',
+      instruction: 'Drag the left side of the screen to walk. Go to the window.',
       district: 'brick_quarter',
-      waypoint: { x: -18, z: 25 },
+      waypoint: APT_WINDOW,
+      objectives: [{ id: 'pro_walk', label: 'Walk to the window', targetKind: 'reach', required: 1 }],
+    },
+    {
+      id: 'pro_jump',
+      title: 'Stretch',
+      instruction: 'Tap Jump. Try hopping onto the sofa or the bed.',
+      district: 'brick_quarter',
+      waypoint: APT_WINDOW,
+      objectives: [{ id: 'pro_jumps', label: 'Jump twice', targetKind: 'jump', required: 2 }],
+    },
+    {
+      id: 'pro_phone',
+      title: 'Your phone is buzzing',
+      instruction: 'Tap the Phone button at the top. Open Jules’ message and reply.',
+      district: 'brick_quarter',
+      waypoint: APT_WINDOW,
+      phoneOnStart: { contactId: 'jules', texts: JULES_RUSH, reply: 'jules_rush' },
+      objectives: [
+        { id: 'pro_open', label: 'Open your phone', targetKind: 'open_phone', required: 1 },
+        { id: 'pro_reply', label: 'Reply to Jules', targetKind: 'phone_reply', required: 1, contactId: 'jules' },
+      ],
+    },
+    {
+      id: 'pro_leave',
+      title: 'Head out',
+      instruction: 'Walk to the front door (gold ring) and tap Leave.',
+      district: 'brick_quarter',
+      waypoint: APT_EXIT,
+      objectives: [{ id: 'pro_out', label: 'Leave the apartment', targetKind: 'leave_place', targetPlaceId: 'apartment', required: 1 }],
+    },
+    {
+      id: 'pro_pickup',
+      title: 'Pick up the parcel',
+      instruction: 'Marcus is outside Bell’s Market. Tap him, then Talk.',
+      district: 'brick_quarter',
+      waypoint: { x: -16, z: 22 },
+      objectives: [
+        {
+          id: 'pro_marcus',
+          label: 'Talk to Marcus',
+          targetKind: 'talk_npc',
+          targetNpcId: 'npc_marcus',
+          required: 1,
+          grantItem: { id: 'genesis_parcel', name: 'Genesis parcel' },
+          talkLines: [
+            'There you are! Jules said you’d swing by.',
+            'Here’s the parcel for the Genesis Lab. It’s… humming? Careful with it, kid.',
+          ],
+        },
+      ],
+    },
+    {
+      id: 'pro_run',
+      title: 'You’re late — run!',
+      instruction: 'Push the stick all the way to run. Tap Dash for a burst.',
+      district: 'brick_quarter',
+      waypoint: { x: -22, z: 8 },
       commsOnStart: {
         speaker: 'Jules',
         role: 'Swift Couriers',
-        text: 'Parcel’s waiting at Bell’s Market, gold marker. Left stick to walk, drag the right side to look.',
-        accent: '#f59e0b',
-      },
-      objectives: [{ id: 'pro_reach1', label: 'Reach Bell’s Market', targetKind: 'reach', required: 1 }],
-    },
-    {
-      id: 'pro_step2',
-      title: 'You’re late — run!',
-      instruction: 'Hurry to the plaza. Push the stick all the way to run, tap Dash for a burst.',
-      district: 'brick_quarter',
-      waypoint: { x: -22, z: 12 },
-      commsOnStart: {
-        speaker: 'Marcus Bell',
-        role: 'Bell’s Corner Market',
-        text: 'Parcel’s for the Genesis Lab in Midtown. Better run, they close soon!',
+        text: 'Lab closes soon! Run, and tap Dash for a burst.',
         accent: '#f59e0b',
       },
       objectives: [{ id: 'pro_reach2', label: 'Reach the plaza', targetKind: 'reach', required: 1 }],
     },
     {
-      id: 'pro_step3',
+      id: 'pro_mug',
       title: 'Mugging!',
-      instruction: 'Two thugs are robbing a commuter. Punch them with Attack, Dash to dodge.',
+      instruction: 'Two thugs are robbing a commuter. Tap Strike to punch, Dash to dodge.',
       district: 'midtown',
       waypoint: { x: -18, z: 0 },
       commsOnStart: {
@@ -64,18 +114,28 @@ export const PROLOGUE_QUEST: QuestDefinition = {
       spawnPlan: { brawlers: 2 },
     },
     {
-      id: 'pro_step4',
-      title: 'Deliver to the Genesis Lab',
-      instruction: 'Bring the parcel to Dr. Thorne’s lab.',
+      id: 'pro_lab',
+      title: 'Genesis Lab',
+      instruction: 'Walk to the lab’s front door and tap Enter.',
       district: 'midtown',
-      waypoint: { x: -20, z: -15 },
+      waypoint: LAB_DOOR,
       commsOnStart: {
         speaker: 'Dr. Aris Thorne',
         role: 'Genesis Lab',
-        text: 'You have my canister? Bring it in slowly. It’s unstable. Do NOT drop it…',
-        accent: '#f59e0b',
+        text: 'You have my canister? Come in, slowly. It’s unstable.',
+        accent: '#10b981',
       },
-      objectives: [{ id: 'pro_reach4', label: 'Reach the Genesis Lab', targetKind: 'reach', required: 1 }],
+      objectives: [{ id: 'pro_enter', label: 'Enter the Genesis Lab', targetKind: 'enter_place', targetPlaceId: 'genesis_lab', required: 1 }],
+    },
+    {
+      id: 'pro_give',
+      title: 'Deliver the parcel',
+      instruction: 'Tap Dr. Thorne, then Give the parcel.',
+      district: 'midtown',
+      waypoint: THORNE_LAB_SPOT,
+      objectives: [
+        { id: 'pro_hand', label: 'Give the parcel to Dr. Thorne', targetKind: 'give_npc', targetNpcId: 'npc_thorne', item: 'genesis_parcel', required: 1 },
+      ],
     },
   ],
 };

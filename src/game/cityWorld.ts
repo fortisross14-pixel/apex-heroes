@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { NPCS } from '../data/npcs';
-import { getContextualQuestForNpc, getNextMainChapter } from '../data/missions';
+import { getContextualQuestForNpc, getNextMainChapter, PROLOGUE_QUEST, QUESTS } from '../data/missions';
+import { PLACES } from '../data/places';
+import { CITY_RADIUS, expandCity } from './cityExpansion';
 import {
   ActiveQuestState,
   NpcDefinition,
@@ -50,6 +52,9 @@ export interface TrafficCar {
   direction: 1 | -1;
   speed: number;
   limit: number;
+  /** custom range along the axis (defaults to ±limit) */
+  min?: number;
+  max?: number;
   /** knocked over by a blast; physics owns it until it respawns */
   wrecked?: boolean;
 }
@@ -87,6 +92,8 @@ export interface CivilianEntity {
 export interface CityWorld {
   group: THREE.Group;
   colliders: BuildingCollider[];
+  /** road rectangles for the phone map */
+  roads: { x: number; z: number; w: number; d: number }[];
   props: DestructibleProp[];
   traffic: TrafficCar[];
   npcs: NpcEntity[];
@@ -109,7 +116,7 @@ export interface CityWorld {
 
 let nextPropId = 1;
 
-function seededRandom(seed: number) {
+export function seededRandom(seed: number) {
   let s = seed % 2147483647;
   if (s <= 0) s += 2147483646;
   return () => {
@@ -118,7 +125,7 @@ function seededRandom(seed: number) {
   };
 }
 
-function buildNamedNpcMesh(def: NpcDefinition): {
+export function buildNamedNpcMesh(def: NpcDefinition): {
   root: THREE.Group;
   markerGroup: THREE.Group;
   markerDiamond: THREE.Mesh;
@@ -301,7 +308,7 @@ function buildNamedNpcMesh(def: NpcDefinition): {
   };
 }
 
-function buildCivilianMesh(rand: () => number): {
+export function buildCivilianMesh(rand: () => number): {
   root: THREE.Group;
   leftLeg: THREE.Object3D;
   rightLeg: THREE.Object3D;
@@ -381,6 +388,7 @@ function buildCivilianMesh(rand: () => number): {
 export function buildCityWorld(textures: CityTextures): CityWorld {
   const group = new THREE.Group();
   const colliders: BuildingCollider[] = [];
+  const roads: { x: number; z: number; w: number; d: number }[] = [];
   const props: DestructibleProp[] = [];
   const traffic: TrafficCar[] = [];
   const npcs: NpcEntity[] = [];
@@ -388,7 +396,7 @@ export function buildCityWorld(textures: CityTextures): CityWorld {
   const clouds: THREE.Group[] = [];
   const boats: { mesh: THREE.Group; baseY: number; phase: number }[] = [];
   const rand = seededRandom(2026);
-  const worldRadius = 96;
+  const worldRadius = CITY_RADIUS;
 
   // =========================================================================
   // 1. BASE URBAN GROUND + COASTAL BAY OCEAN + HARBORFRONT TIMBER DECK
@@ -596,6 +604,7 @@ export function buildCityWorld(textures: CityTextures): CityWorld {
     road.position.set(rx, 0.045, rz);
     road.receiveShadow = true;
     group.add(road);
+    roads.push({ x: rx, z: rz, w: 10.5, d: len });
   }
   // E-W Avenues at z = -26, z = 14, z = 36
   const ewRoads: [number, number, number][] = [
@@ -609,6 +618,7 @@ export function buildCityWorld(textures: CityTextures): CityWorld {
     road.position.set(rx, 0.055, rz);
     road.receiveShadow = true;
     group.add(road);
+    roads.push({ x: rx, z: rz, w: len, d: 10.5 });
   }
 
   // =========================================================================
@@ -1416,9 +1426,20 @@ export function buildCityWorld(textures: CityTextures): CityWorld {
     });
   });
 
+  // =========================================================================
+  // 12. THE WIDER CITY: street grid, dense blocks, skyline, traffic, crowds
+  // =========================================================================
+  const protectedSpots: { x: number; z: number; r: number }[] = [
+    ...NPCS.map((n) => ({ x: n.position.x, z: n.position.z, r: 5 })),
+    ...PLACES.map((p) => ({ x: p.door.x, z: p.door.z, r: 4 })),
+    ...[PROLOGUE_QUEST, ...QUESTS].flatMap((q) => q.steps.map((s) => ({ x: s.waypoint.x, z: s.waypoint.z, r: 8 }))),
+  ];
+  expandCity({ group, colliders, roads, traffic, civilians, rand, textures, protectedSpots, buildCivilian: buildCivilianMesh });
+
   return {
     group,
     colliders,
+    roads,
     props,
     traffic,
     npcs,

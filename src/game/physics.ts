@@ -36,7 +36,7 @@ export class Physics {
   private bodies: PhysBody[] = [];
   private acc = 0;
 
-  constructor(colliders: BuildingCollider[], groundHalf = 400) {
+  constructor(colliders: BuildingCollider[], groundHalf = 1600) {
     this.world = new RAPIER.World({ x: 0, y: -28, z: 0 });
     // ground slab (top at y=0)
     const ground = this.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, -0.5, 0));

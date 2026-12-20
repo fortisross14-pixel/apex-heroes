@@ -46,10 +46,20 @@ export const DISTRICTS: Record<DistrictId, DistrictInfo> = {
     tagline: 'Elevated transit arches, steel depots & Syndicate power gates',
     accentHex: '#ef4444',
   },
+  velvet_row: {
+    id: 'velvet_row',
+    minLevel: 20,
+    maxLevel: 30,
+    kindLabel: 'Mafia',
+    name: 'The Velvet Row',
+    tagline: 'Neon clubs, casinos & the families who run them',
+    accentHex: '#ec4899',
+  },
 };
 
 export function getDistrictAt(x: number, z: number): DistrictInfo {
   if (z > 32) return DISTRICTS.harborfront;
+  if (x < -96 && z < 0) return DISTRICTS.velvet_row;
   if (z < -26 && x > -40 && x < 42) return DISTRICTS.meridian_green;
   if (x > 26) return DISTRICTS.rail_yard;
   if (x < -12 && z > -2) return DISTRICTS.brick_quarter;

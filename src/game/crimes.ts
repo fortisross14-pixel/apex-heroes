@@ -30,6 +30,9 @@ export const CRIME_TEMPLATES: CrimeTemplate[] = [
   // Financial
   { id: 'bank_robbery', title: 'Bank Robbery', alert: 'Bank robbery in progress!', districts: ['midtown'], pack: ['enforcer', 'sniper', 'brawler'], count: [4, 6], timer: 90 },
   { id: 'armored_heist', title: 'Armoured Truck Heist', alert: 'They’re cracking an armoured truck!', districts: ['midtown', 'rail_yard'], pack: ['enforcer', 'drone', 'mech'], count: [3, 5], timer: 75 },
+  // Mafia
+  { id: 'racket', title: 'Protection Racket', alert: 'Mob enforcers are squeezing a shop owner!', districts: ['velvet_row'], pack: ['enforcer', 'brawler', 'sniper'], count: [4, 6], timer: null },
+  { id: 'casino_heist', title: 'Casino Heist', alert: 'A crew is robbing the casino vault!', districts: ['velvet_row'], pack: ['enforcer', 'sniper', 'mech'], count: [4, 6], timer: 90 },
   { id: 'hostages', title: 'Hostage Situation', alert: 'Gunmen are holding hostages!', districts: ['midtown'], pack: ['sniper', 'enforcer', 'drone'], count: [4, 6], timer: null },
 ];
 

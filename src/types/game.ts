@@ -80,7 +80,8 @@ export type DistrictId =
   | 'harborfront'
   | 'midtown'
   | 'meridian_green'
-  | 'rail_yard';
+  | 'rail_yard'
+  | 'velvet_row';
 
 export interface DistrictInfo {
   id: DistrictId;
@@ -113,7 +114,13 @@ export type QuestTargetKind =
   | 'vehicle'
   | 'pylon'
   | 'talk_npc'
-  | 'reach';
+  | 'reach'
+  | 'jump'
+  | 'open_phone'
+  | 'phone_reply'
+  | 'enter_place'
+  | 'leave_place'
+  | 'give_npc';
 
 export interface QuestObjectiveDef {
   id: string;
@@ -121,6 +128,16 @@ export interface QuestObjectiveDef {
   targetKind: QuestTargetKind;
   required: number;
   targetNpcId?: string;
+  /** enter_place / leave_place */
+  targetPlaceId?: string;
+  /** give_npc: the quest item handed over */
+  item?: string;
+  /** talk_npc: item the NPC hands you */
+  grantItem?: { id: string; name: string };
+  /** phone_reply: which contact you must answer */
+  contactId?: string;
+  /** talk_npc: what they say when you complete this */
+  talkLines?: string[];
 }
 
 export interface QuestObjectiveState extends QuestObjectiveDef {
@@ -147,6 +164,8 @@ export interface QuestStepDef {
   district: DistrictId;
   waypoint: { x: number; z: number };
   commsOnStart?: { speaker: string; role: string; text: string; accent: string };
+  /** text messages that arrive on the phone when this step starts */
+  phoneOnStart?: { contactId: string; texts: string[]; reply?: string };
   objectives: QuestObjectiveDef[];
   spawnPlan?: QuestSpawnPlan;
 }
@@ -244,8 +263,28 @@ export interface PowerState {
   slotsAnnounced: number;
 }
 
+export interface PhoneMessage {
+  from: 'them' | 'me';
+  text: string;
+  /** in-game minute stamp label, e.g. "7:42" */
+  time?: string;
+}
+
+export interface PhoneThread {
+  contactId: string;
+  messages: PhoneMessage[];
+  unread: number;
+  /** id of a scripted reply prompt waiting for the player */
+  pendingReply?: string | null;
+}
+
+export interface PhoneState {
+  threads: PhoneThread[];
+}
+
 export interface PlayerProgression {
   powers: PowerState;
+  phone: PhoneState;
   heroProfile: HeroProfile;
   level: number;
   xp: number;
@@ -372,4 +411,12 @@ export interface HudSnapshot {
   buffName: string | null;
   buffLeft: number;
   canFly: boolean;
+  /** indoor place the hero is in */
+  place: { id: string; name: string } | null;
+  /** door you can use right now */
+  doorPrompt: { label: string; kind: 'enter' | 'leave' } | null;
+  /** quest items carried */
+  items: { id: string; name: string }[];
+  /** metres to the current goal (through doors), null if none */
+  goalDistance: number | null;
 }
