@@ -39,3 +39,7 @@ All files are in `public/models/people/`.
 | Kai Okafor | kai.glb |
 | Police officer | officer.glb |
 | Shop and diner clerk | clerk.glb |
+
+## Batch 5 — City facades and landmarks
+
+Original geometry and textures by Astra for Apex Genesis. Day and night facades cover brick, glass, industrial, harbor and velvet. Landmarks include the Clock Tower, Sky Wheel, Lighthouse, Power Plant, Apex Tower and Velvet Crown Casino.
