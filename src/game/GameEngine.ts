@@ -23,14 +23,15 @@ import {
 import { buildCityWorld, CityWorld, DestructibleProp } from './cityWorld';
 import { createEnemyEntity, EnemyEntity } from './enemies';
 import { LANDMARKS } from './landmarks';
+import { cheerChance, mealPrice, newsHeadlines, tipPrice } from './reputation';
 import { CRIME_TEMPLATES, crimeRewards, dangerFor, DANGER_COLORS, enemyLevelScale, pickTemplate, CrimeTemplate } from './crimes';
-import { SERVICE_LABELS, type ServiceKind } from '../data/places';
+import { SERVICE_LABELS, PLACE_INDEX, type ServiceKind } from '../data/places';
 import { buildHeroRig, HeroRig } from './heroBuilder';
 import { ActiveSpec, Kit, StatusApply } from '../data/tomes';
 import { compileKit, defaultPassives, heroAttachments, visualRanks } from './powerSystem';
 import { AttachmentId, HeroAnim, HeroModel, isHeroModelReady, preloadHeroModels } from './heroModel';
 import type { Physics } from './physics';
-import { buildAllPlaces, drawTv, type BuiltPlace } from './interiors';
+import { buildAllPlaces, drawTv, setHeadlines, type BuiltPlace } from './interiors';
 import { placeAt } from '../data/places';
 import type { MapData } from '../components/PhoneModal';
 import { COSMETIC_CATALOG } from '../data/cosmetics';
@@ -110,6 +111,10 @@ export interface EngineCallbacks {
   onCrimeStopped: (title: string, xp: number, money: number) => void;
   /** hero tapped a service inside a place (sleep, shop, eat, case board…) */
   onService: (kind: ServiceKind) => void;
+  /** a story fight you were meant to lose just ended */
+  onScriptedLoss: (speaker: string, lines: string[]) => void;
+  /** trust / fear moved because of something you did in the world */
+  onReputation: (d: { trust?: number; fear?: number }, reason: string) => void;
 }
 
 const MAX_DEBRIS = 90;
@@ -306,6 +311,9 @@ export class GameEngine {
   /** diner meal: bonus XP from crimes until this time (elapsed seconds) */
   private wellFedUntil = 0;
   private caseOffers: CaseOffer[] = [];
+  /** armed while a "lose on purpose" story fight is running */
+  private scriptedLoss: { speaker: string; lines: string[]; wakePlaceId: string; timer: number } | null = null;
+  private lossPending = false;
   private heldItems: { id: string; name: string }[] = [];
   private autoWalk: { npcId: string; onArrive: () => void } | null = null;
   private tvTimer = 0;
@@ -555,6 +563,7 @@ export class GameEngine {
     const prevMaxHp = this.maxHp;
     const prevMaxEnergy = this.maxEnergy;
     this.progression = prog;
+    setHeadlines(newsHeadlines(prog));
     this.kit = compileKit(prog);
     if (!this.kit.passives.canFly && this.isFlying) this.isFlying = false;
     this.recalcDerivedStats(false);
@@ -749,6 +758,41 @@ export class GameEngine {
     this.emitHud();
   }
 
+  private lastCollateralAt = -99;
+  /** Wrecking cars in front of people costs you their trust. */
+  private noteCollateral(at: THREE.Vector3) {
+    if (this.elapsedTime - this.lastCollateralAt < 4) return;
+    const seen = this.city.civilians.some((c) => c.mesh.visible && c.position.distanceTo(at) < 18);
+    if (!seen) return;
+    this.lastCollateralAt = this.elapsedTime;
+    this.callbacks.onReputation({ trust: -1 }, 'collateral');
+  }
+
+  /** Voss (or whoever) wins: fade out, wake up somewhere safe, story moves on. */
+  private triggerScriptedLoss() {
+    const sl = this.scriptedLoss;
+    if (!sl) return;
+    this.scriptedLoss = null;
+    this.clearQuestEntities();
+    this.clearAllPowerEffects();
+    this.shakeIntensity = 0.6;
+    soundEngine.playDash();
+    this.callbacks.onScriptedLoss(sl.speaker, sl.lines);
+    // wake up at home
+    const place = PLACE_INDEX[sl.wakePlaceId];
+    if (place) {
+      this.enterPlace(place.id);
+      const o = this.inside?.origin;
+      if (o) this.playerPos.set(o.x - 4.6, 0, o.z - 0.8);
+      this.heroRig.root.position.copy(this.playerPos);
+      this.snapCameraBehindPlayer();
+    }
+    this.hp = Math.round(this.maxHp * 0.6);
+    this.energy = this.maxEnergy;
+    this.invulnTimer = 3;
+    this.advanceObjectiveWhere((o) => o.targetKind === 'scripted_loss');
+  }
+
   public useService() {
     if (this.isPaused || this.gameOver || !this.servicePrompt) return;
     this.callbacks.onService(this.servicePrompt.kind);
@@ -904,7 +948,7 @@ export class GameEngine {
   public getMapData(): MapData {
     const r = this.city.worldRadius;
     const doors = this.places.map((p) => ({ x: p.def.door.x, z: p.def.door.z, name: p.def.short, full: p.def.name }));
-    const people = this.city.npcs.map((n) => {
+    const people = this.city.npcs.filter((n) => n.mesh.visible).map((n) => {
       const pos = this.resolveOutdoor(n.def.position);
       return { x: pos.x, z: pos.z, name: n.def.name.replace(/^(Dr\.|Capt\.)\s*/, '').split(' ')[0], main: n.markerMode === 'main' || n.markerMode === 'objective' };
     });
@@ -974,7 +1018,7 @@ export class GameEngine {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
-    const meshes = this.city.npcs.map((n) => n.mesh);
+    const meshes = this.city.npcs.filter((n) => n.mesh.visible).map((n) => n.mesh);
     const hits = this.raycaster.intersectObjects(meshes, true);
     if (!hits.length || hits[0].distance > 40) return;
     let o: THREE.Object3D | null = hits[0].object;
@@ -999,7 +1043,11 @@ export class GameEngine {
       for (const sv of this.inside.def.services ?? []) {
         if (sv.kind === 'research' && !this.progression.prologueDone) continue;
         if (Math.hypot(o.x + sv.x - this.playerPos.x, o.z + sv.z - this.playerPos.z) < 1.5) {
-          service = { kind: sv.kind, label: SERVICE_LABELS[sv.kind] };
+          const t = this.progression.trust ?? 50;
+          const f = this.progression.fear ?? 10;
+          const label =
+            sv.kind === 'meal' ? `Eat · $${mealPrice(t)}` : sv.kind === 'tip' ? `Pay the informant · $${tipPrice(f)}` : SERVICE_LABELS[sv.kind];
+          service = { kind: sv.kind, label };
           break;
         }
       }
@@ -1169,6 +1217,8 @@ export class GameEngine {
       this.callbacks.onPhoneMessage(step.phoneOnStart.contactId, step.phoneOnStart.texts, step.phoneOnStart.reply ?? null);
     }
 
+    this.scriptedLoss = step.scriptedLoss ? { ...step.scriptedLoss, timer: 0 } : null;
+
     // Spawn enemies, boss & destructible props for this step
     const plan = step.spawnPlan;
     if (plan) {
@@ -1193,7 +1243,7 @@ export class GameEngine {
       if (plan.mechs) spawnCluster('mech', plan.mechs, 6, 12);
       if (plan.boss) {
         const bPos = this.findSafeSpot(cx, cz);
-        this.spawnEnemy(plan.boss, bPos.x, bPos.z, qLevel);
+        this.spawnEnemy(plan.boss, bPos.x, bPos.z, plan.bossLevel ?? qLevel);
       }
 
       const spawnPropRing = (
@@ -1992,7 +2042,7 @@ export class GameEngine {
     this.spawnShockwave(this.playerPos.x, this.playerPos.y + 0.5, this.playerPos.z, 4.5, this.colorNum(a.color));
     this.pushDamageTag(this.playerPos.x, this.playerPos.y + 2.3, this.playerPos.z, `+${heal} HP`, 'heal');
     for (const civ of this.city.civilians) {
-      if (civ.position.distanceTo(this.playerPos) < 14) civ.cheerTimer = 2.4;
+      if (civ.position.distanceTo(this.playerPos) < 14 && Math.random() < cheerChance(this.progression.trust ?? 50)) civ.cheerTimer = 2.4;
     }
     return true;
   }
@@ -3209,6 +3259,14 @@ export class GameEngine {
     }
     const finalDmg = Math.max(2, Math.round(dmg));
     this.hp -= finalDmg;
+    if (this.scriptedLoss && this.hp <= this.maxHp * 0.3) {
+      // never die in a fight you're meant to lose; end it on the next frame
+      // (we may be inside the enemy update loop right now)
+      this.hp = Math.max(1, this.hp);
+      this.lossPending = true;
+      this.invulnTimer = 5;
+      return;
+    }
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.24);
     this.invulnTimer = 0.22;
 
@@ -3238,6 +3296,7 @@ export class GameEngine {
       const d = Math.hypot(dx, dz);
       if (d > radius + 1.5 || Math.abs(y - cp.y) > radius + 2) continue;
       car.wrecked = true;
+      this.noteCollateral(cp);
       const k = strength * (1 - Math.min(1, d / (radius + 1.5))) + 4;
       const inv = d > 0.01 ? 1 / d : 0;
       _tmpVec.set(dx * inv * k, 5 + k * 0.55, dz * inv * k);
@@ -3351,7 +3410,7 @@ export class GameEngine {
     // Spawn new crimes around the hero (2-3 at a time)
     this.crimeSpawnTimer -= dt;
     if (this.crimeSpawnTimer <= 0) {
-      this.crimeSpawnTimer = 9 + Math.random() * 8;
+      this.crimeSpawnTimer = (9 + Math.random() * 8) * (1 + (this.progression.fear ?? 10) / 150);
       if (this.crimes.filter((c) => !c.tracked).length < 3) this.spawnCrime();
     }
 
@@ -3386,12 +3445,14 @@ export class GameEngine {
         c.timeLeft -= dt;
         if (c.timeLeft <= 0) {
           this.callbacks.onEvent(`${c.template.title}: they got away`, 'alert');
+          this.callbacks.onReputation({ trust: -2 }, 'crime_failed');
           this.removeCrime(i, null);
           continue;
         }
       }
       if (dist > 120) {
         this.callbacks.onEvent(`${c.template.title}: you left the scene`, 'alert');
+        this.callbacks.onReputation({ trust: -2 }, 'crime_failed');
         this.removeCrime(i, null);
       }
     }
@@ -3465,7 +3526,9 @@ export class GameEngine {
     c.active = true;
     c.timeLeft = c.template.timer;
     const [lo, hi] = c.template.count;
-    const count = lo + Math.floor(Math.random() * (hi - lo + 1));
+    let count = lo + Math.floor(Math.random() * (hi - lo + 1));
+    // a feared hero: someone in the crew always runs before you arrive
+    if ((this.progression.fear ?? 10) >= 60 && count > 2) count -= 1;
     for (let i = 0; i < count; i++) {
       const kind = c.template.pack[Math.floor(Math.random() * c.template.pack.length)];
       const a = (i / count) * Math.PI * 2 + Math.random() * 0.5;
@@ -3869,7 +3932,7 @@ export class GameEngine {
         // Hero superhero landing shock & nearby civilians cheer!
         this.spawnShockwave(resolvedX, nextY + 0.08, resolvedZ, 3.0, this.heroRig.auraColor.getHex());
         for (const civ of this.city.civilians) {
-          if (civ.position.distanceTo(this.playerPos) < 12) {
+          if (civ.position.distanceTo(this.playerPos) < 12 && Math.random() < cheerChance(this.progression.trust ?? 50)) {
             civ.cheerTimer = 2.6;
           }
         }
@@ -4394,6 +4457,13 @@ export class GameEngine {
     }
 
     this.city.landmarks.update(dt, this.elapsedTime);
+    if (this.scriptedLoss && !this.isPaused) {
+      this.scriptedLoss.timer += dt;
+      if (this.lossPending || this.scriptedLoss.timer > 75) {
+        this.lossPending = false;
+        this.triggerScriptedLoss();
+      }
+    }
 
     // Bobbing harbor boats
     for (const b of this.city.boats) {
@@ -4427,7 +4497,9 @@ export class GameEngine {
       npc.head.rotation.y = Math.sin(this.elapsedTime * 1.3 + npc.def.position.x) * 0.2;
     }
 
-    // 28 Strolling Civilians (flee enemies, cheer for hero!)
+    // Strolling civilians (flee enemies, cheer for a trusted hero, back away from a feared one)
+    const lowTrust = (this.progression.trust ?? 50) < 35;
+    const cityR = this.city.worldRadius;
     for (const civ of this.city.civilians) {
       // far-away pedestrians: hide and skip (saves draw calls on phones)
       const far = Math.abs(civ.position.x - this.playerPos.x) > 90 || Math.abs(civ.position.z - this.playerPos.z) > 90;
@@ -4446,18 +4518,20 @@ export class GameEngine {
         continue;
       }
 
-      // Check if an enemy is dangerously close
-      let threat: EnemyEntity | null = null;
+      // Check if an enemy is dangerously close (or you, if people don't trust you)
+      let threatPos: THREE.Vector3 | null = null;
       for (const e of this.enemies) {
         if (!e.alive) continue;
         if (e.mesh.position.distanceTo(civ.position) < 12) {
-          threat = e;
+          threatPos = e.mesh.position;
           break;
         }
       }
+      if (!threatPos && lowTrust && civ.position.distanceTo(this.playerPos) < 7) threatPos = this.playerPos;
+      const threat = threatPos;
 
-      if (threat) {
-        _tmpVec2.subVectors(civ.position, threat.mesh.position);
+      if (threatPos) {
+        _tmpVec2.subVectors(civ.position, threatPos);
         _tmpVec2.y = 0;
         if (_tmpVec2.lengthSq() > 0.01) {
           _tmpVec2.normalize();
@@ -4478,8 +4552,8 @@ export class GameEngine {
         }
       }
 
-      civ.position.x = Math.max(-78, Math.min(78, civ.position.x));
-      civ.position.z = Math.max(-78, Math.min(62, civ.position.z));
+      civ.position.x = Math.max(-cityR, Math.min(cityR, civ.position.x));
+      civ.position.z = Math.max(-cityR, Math.min(62, civ.position.z));
       civ.mesh.position.copy(civ.position);
 
       const swing = Math.sin(this.elapsedTime * (threat ? 13 : 6.5) + civ.phase) * 0.55;
@@ -4508,6 +4582,7 @@ export class GameEngine {
     const nextMain = getNextMainChapter(this.progression);
 
     for (const npc of this.city.npcs) {
+      if (!npc.mesh.visible) continue;
       const d = Math.hypot(
         npc.def.position.x - this.playerPos.x,
         npc.def.position.z - this.playerPos.z,

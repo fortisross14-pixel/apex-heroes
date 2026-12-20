@@ -71,6 +71,36 @@ Crimes appear within ~150 m of you, 2–4 at a time, marked on the radar. Each t
 
 **Choices count.** Trust (public) and Fear (criminals) move with dialogue choices, collateral damage and how you finish fights (arrest or crush). They change NPC lines, prices, which crimes appear and the ending.
 
+## 6b. Act 1 as built (Lv 1–7)
+| Ch. | Title | Giver | Rec. Lv | What happens |
+|---|---|---|---|---|
+| 1 | Wake Up | Marcus | 1 | Run Vektor collectors off Bell's Market, smash their stash, walk into the 9th Precinct, meet Captain Vance (she points you to the case board). |
+| 2 | The Man in the Grey Coat | Vance | 3 | Vektor robs the Genesis Lab. A man in a grey coat walks out: **Voss**. Scripted loss: he beats you, speaks, you black out and wake at home. Thorne texts, then explains the "sparks" and the missing dock kid, Kai. |
+| 3 | Not the Only One | Rosa | 6 | Break the dock blockade, find Kai (a spark) in a cage, beat Captain Sledge for the key, free Kai. He mentions "the Harvest" (Act 2 hook). |
+
+- Act 2 starts with Ch. 4 (Dev, Warden Krell, Rail Yard), now framed as the Harvest cages.
+- **Scripted loss:** a step with `scriptedLoss` never kills you; at 30% HP (or after 75 s) the fight ends, a dark cutscene plays the winner's lines, and you wake in the named place.
+
+## 6c. Trust and Fear (built)
+Both 0–100. Start: Trust 50, Fear 10. Shown on the phone home screen.
+
+| Moves it | Trust | Fear |
+|---|---|---|
+| Story choices (tagged +Trust / +Fear) | +6 to +8 | +6 to +8 |
+| Phone replies (some) | +3 | +3 |
+| Crime stopped | +2 | +1 |
+| Crime failed or abandoned | −2 | |
+| Wrecking a car with people watching | −1 | |
+
+| Effect | Rule |
+|---|---|
+| Crowds | High Trust: people cheer. Trust < 35: people back away from you. |
+| Diner meal | $25 at Trust ≥ 65 (else $35). |
+| Informant tip | $30 at Fear ≥ 45 (else $50). |
+| Crimes | Higher Fear: crimes appear less often; at Fear ≥ 60 one crook in each crew runs before you arrive. |
+| TV news | Headlines follow the story and your Trust / Fear. |
+| Finale (to build) | Trust decides who stands with you. |
+
 ## 7. Progression
 | Track | Earned by | Gives |
 |---|---|---|

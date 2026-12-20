@@ -197,7 +197,6 @@ export const PLACES: PlaceDef[] = [
       { kind: 'plant', x: -6, z: 4 },
     ],
     people: [
-      { x: 0, z: 0.6, yaw: 0, look: 'officer' },
       { x: -4, z: -3.3, yaw: 0.3, look: 'officer' },
     ],
     services: [{ kind: 'cases', x: -2.6, z: 2.7 }],

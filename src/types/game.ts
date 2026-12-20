@@ -120,7 +120,9 @@ export type QuestTargetKind =
   | 'phone_reply'
   | 'enter_place'
   | 'leave_place'
-  | 'give_npc';
+  | 'give_npc'
+  /** scripted fight you are meant to lose: ends when the hero is beaten down */
+  | 'scripted_loss';
 
 export interface QuestObjectiveDef {
   id: string;
@@ -151,6 +153,8 @@ export interface QuestSpawnPlan {
   enforcers?: number;
   mechs?: number;
   boss?: 'boss_sledge' | 'boss_krell' | 'boss_voss';
+  /** boss level override (scripted fights against someone far stronger) */
+  bossLevel?: number;
   crates?: number;
   barriers?: number;
   relays?: number;
@@ -168,12 +172,17 @@ export interface QuestStepDef {
   phoneOnStart?: { contactId: string; texts: string[]; reply?: string };
   objectives: QuestObjectiveDef[];
   spawnPlan?: QuestSpawnPlan;
+  /** a fight you lose on purpose: what the winner says, and where you wake up */
+  scriptedLoss?: { lines: string[]; speaker: string; wakePlaceId: string };
 }
 
 export interface QuestDialogueChoice {
   label: string;
   tone: string;
   npcReply: string;
+  /** reputation change when you pick this answer */
+  trust?: number;
+  fear?: number;
 }
 
 export interface QuestDefinition {
@@ -228,6 +237,8 @@ export interface NpcDefinition {
   skinTone: string;
   hairColor: string;
   idleLines: string[];
+  /** only appears once this many main chapters are done */
+  appearsAfterChapter?: number;
 }
 
 export interface NearbyNpcPrompt {
@@ -299,6 +310,10 @@ export interface PlayerProgression {
   /** Save format version */
   saveVersion: number;
   crimesStopped: number;
+  /** public trust in you, 0–100 (start 50) */
+  trust: number;
+  /** how much criminals fear you, 0–100 (start 10) */
+  fear: number;
   /** Number of main story chapters completed (0..6) */
   completedMainChapters: number;
   completedQuestIds: string[];

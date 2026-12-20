@@ -9,6 +9,8 @@ import { PowersModal } from './components/PowersModal';
 import { StoryIntroModal } from './components/StoryIntroModal';
 import { PhoneModal } from './components/PhoneModal';
 import { NpcActionSheet } from './components/NpcActionSheet';
+import { LossOverlay } from './components/LossOverlay';
+import { applyRep, mealPrice, tipPrice } from './game/reputation';
 import { CaseBoardModal } from './components/CaseBoardModal';
 import type { ServiceKind } from './data/places';
 import { addMessages, answer, contactForSpeaker, emptyPhone, markRead, REPLIES, startingPhone, unreadCount } from './data/phone';
@@ -82,6 +84,8 @@ function createFreshProgression(profile: HeroProfile = DEFAULT_HERO_PROFILE): Pl
     prologueDone: false,
     saveVersion: SAVE_VERSION,
     crimesStopped: 0,
+    trust: 50,
+    fear: 10,
   };
 }
 
@@ -158,10 +162,8 @@ const INITIAL_HUD: HudSnapshot = {
   goalDistance: null,
 };
 
-const MEAL_PRICE = 35;
-const TIP_PRICE = 50;
 
-type ActiveModal = 'none' | 'skills' | 'shop' | 'missions' | 'npc' | 'phone' | 'npc_actions' | 'cases';
+type ActiveModal = 'none' | 'skills' | 'shop' | 'missions' | 'npc' | 'phone' | 'npc_actions' | 'cases' | 'loss';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -338,12 +340,7 @@ export default function App() {
         setProgression((prev) => ({ ...prev, phone: addMessages(prev.phone ?? emptyPhone(), contactId, texts, reply) }));
         pushEvent('📱 New message', 'mission');
       },
-      onInteractNpc: (npcId) => {
-        const completedTalk = engineRef.current?.completeNpcTalkObjective(npcId) ?? false;
-        setJustCompletedTalkStep(completedTalk);
-        setActiveNpcId(npcId);
-        setActiveModal('npc');
-      },
+      onInteractNpc: (npcId) => openTalkRef.current(npcId),
       onDistrictChange: (district) => {
         showDistrictBanner(district);
         setProgression((prev) => {
@@ -358,9 +355,13 @@ export default function App() {
         if (modal === 'phone') engineRef.current?.notifyPhoneOpened();
       },
       onService: (kind) => serviceRef.current(kind),
+      onScriptedLoss: (speaker, lines) => {
+        lossRef.current({ speaker, lines });
+      },
+      onReputation: (d, reason) => changeRepRef.current(d, reason),
       onCrimeStopped: (title, xp, money) => {
         awardProgress(money, xp);
-        setProgression((prev) => ({ ...prev, crimesStopped: (prev.crimesStopped ?? 0) + 1 }));
+        setProgression((prev) => applyRep({ ...prev, crimesStopped: (prev.crimesStopped ?? 0) + 1 }, { trust: 2, fear: 1 }));
         pushEvent(`${title} stopped! +${xp} XP · +$${money}`, 'mission');
       },
     });
@@ -490,6 +491,28 @@ export default function App() {
   };
 
   // ---------------- phone & character actions ----------------
+  // --- Reputation (Trust / Fear) ----------------------------------------
+  const [lossScene, setLossScene] = useState<{ speaker: string; lines: string[] } | null>(null);
+  const lossRef = useRef<(scene: { speaker: string; lines: string[] }) => void>(() => {});
+  lossRef.current = (scene) => {
+    setLossScene(scene);
+    setActiveModal('loss');
+  };
+  const changeRepRef = useRef<(d: { trust?: number; fear?: number }, reason: string) => void>(() => {});
+  changeRepRef.current = (d, reason) => {
+    setProgression((prev) => {
+      const next = applyRep(prev, d);
+      engineRef.current?.syncProgression(next, false);
+      return next;
+    });
+    const parts: string[] = [];
+    if (d.trust) parts.push(`${d.trust > 0 ? '+' : ''}${d.trust} Trust`);
+    if (d.fear) parts.push(`${d.fear > 0 ? '+' : ''}${d.fear} Fear`);
+    if (!parts.length) return;
+    const why = reason === 'collateral' ? 'People saw the damage · ' : reason === 'crime_failed' ? 'People got hurt · ' : '';
+    pushEvent(`${why}${parts.join(' · ')}`, (d.trust ?? 0) < 0 ? 'alert' : 'skill');
+  };
+
   // --- Things to do inside places ---------------------------------------
   const [caseBoard, setCaseBoard] = useState<{ offers: CaseOffer[]; informant: boolean } | null>(null);
   const serviceRef = useRef<(kind: ServiceKind) => void>(() => {});
@@ -509,6 +532,7 @@ export default function App() {
         setActiveModal('skills');
         break;
       case 'meal': {
+        const MEAL_PRICE = mealPrice(progressionRef.current.trust);
         if (progressionRef.current.money < MEAL_PRICE) {
           pushEvent(`A meal costs $${MEAL_PRICE}. Stop a crime to earn some cash.`, 'alert');
           break;
@@ -538,6 +562,7 @@ export default function App() {
   const takeCase = (index: number) => {
     const informant = caseBoard?.informant ?? false;
     if (informant) {
+      const TIP_PRICE = tipPrice(progressionRef.current.fear);
       if (progressionRef.current.money < TIP_PRICE) return;
       awardProgress(-TIP_PRICE, 0);
     }
@@ -562,7 +587,9 @@ export default function App() {
   const handlePhoneReply = (contactId: string, idx: number) => {
     const thread = progressionRef.current.phone.threads.find((t) => t.contactId === contactId);
     if (!thread?.pendingReply || !REPLIES[thread.pendingReply]) return;
+    const opt = REPLIES[thread.pendingReply].options[idx];
     setProgression((prev) => ({ ...prev, phone: answer(prev.phone, contactId, idx) }));
+    if (opt?.trust || opt?.fear) changeRepRef.current({ trust: opt.trust, fear: opt.fear }, 'choice');
     soundEngine.playCommsChirp();
     engineRef.current?.notifyPhoneReply(contactId);
   };
@@ -577,6 +604,9 @@ export default function App() {
     setActiveNpcId(npcId);
     setActiveModal('npc');
   };
+
+  const openTalkRef = useRef(openTalk);
+  openTalkRef.current = openTalk;
 
   const runNpcAction = (npcId: string, action: 'talk' | 'give') => {
     const eng = engineRef.current;
@@ -816,13 +846,24 @@ export default function App() {
         />
       )}
 
+      {screen === 'playing' && activeModal === 'loss' && lossScene && (
+        <LossOverlay
+          speaker={lossScene.speaker}
+          lines={lossScene.lines}
+          onDone={() => {
+            setActiveModal('none');
+            setLossScene(null);
+          }}
+        />
+      )}
+
       {screen === 'playing' && activeModal === 'cases' && caseBoard && (
         <CaseBoardModal
           title={caseBoard.informant ? 'Silk, the informant' : 'Case board · 9th Precinct'}
           subtitle={caseBoard.informant ? 'Big jobs on the Velvet Row. Pays double.' : 'Pick a case anywhere in the city. Pays 1.5×.'}
           offers={caseBoard.offers}
           heroLevel={progression.level}
-          price={caseBoard.informant ? TIP_PRICE : 0}
+          price={caseBoard.informant ? tipPrice(progression.fear) : 0}
           money={progression.money}
           onTake={takeCase}
           onClose={() => {
@@ -853,6 +894,7 @@ export default function App() {
           justCompletedTalkStep={justCompletedTalkStep}
           customLines={talkLines}
           onAcceptQuest={handleStartQuest}
+          onChoice={(c) => changeRepRef.current({ trust: c.trust, fear: c.fear }, 'choice')}
           onOpenSkills={() => setActiveModal('skills')}
           onClose={() => {
             setActiveModal('none');

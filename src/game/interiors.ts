@@ -388,13 +388,18 @@ export function buildAllPlaces(): BuiltPlace[] {
   return PLACES.map(buildPlace);
 }
 
-const HEADLINES = [
+let HEADLINES: string[][] = [
   ['NMN NEWS', 'Genesis Lab to unveil “miracle” cell tech today'],
   ['HARBORFRONT', 'Third Vektor cargo theft this week. Police baffled'],
   ['WEATHER', 'Sunny, 24°. Perfect for a walk to work'],
   ['BUSINESS', 'Voss Dynamics stock hits record high'],
   ['CITY', 'Old Brick Quarter rents up 12%. Residents worried'],
 ];
+
+/** The TV news follows the story and your reputation. */
+export function setHeadlines(list: string[][]) {
+  if (list.length) HEADLINES = list;
+}
 
 export function drawTv(tv: NonNullable<BuiltPlace['tv']>, i: number) {
   const [tag, text] = HEADLINES[i % HEADLINES.length];

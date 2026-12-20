@@ -566,8 +566,8 @@ export function createEnemyEntity(kind: EnemyKind, x: number, z: number): EnemyE
     root.add(bossDomeMesh);
   } else {
     // boss_voss (Apex Prime 3-Phase Finale)
-    name = 'Director Voss · Apex Prime';
-    bossTitle = 'Vektor Founder · 3-Phase Finale';
+    name = 'Director Victor Voss';
+    bossTitle = 'CEO, Voss Dynamics';
     maxHp = 1650;
     speed = 7.4;
     attackRange = 32;

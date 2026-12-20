@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, ChevronLeft, LocateFixed, Map as MapIcon, MessageCircle, Minus, Plus, Sparkles, X } from 'lucide-react';
 import { CONTACT_INDEX, REPLIES } from '../data/phone';
+import { fearLabel, trustLabel } from '../game/reputation';
 import { getDistrictAt } from '../data/districts';
 import type { HudSnapshot, PlayerProgression } from '../types/game';
 
@@ -112,12 +113,12 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
 
         {/* HOME */}
         {app === 'home' && (
-          <div className="flex flex-1 flex-col bg-gradient-to-b from-indigo-900 via-slate-900 to-slate-950 p-5">
-            <div className="mb-6 text-center">
-              <div className="font-display text-4xl font-bold text-white">{hud.place ? hud.place.name : hud.currentDistrict.name}</div>
+          <div className="flex flex-1 flex-col overflow-y-auto bg-gradient-to-b from-indigo-900 via-slate-900 to-slate-950 p-5 [@media(max-height:480px)]:p-3">
+            <div className="mb-6 text-center [@media(max-height:480px)]:mb-2">
+              <div className="font-display text-4xl font-bold text-white [@media(max-height:480px)]:text-xl">{hud.place ? hud.place.name : hud.currentDistrict.name}</div>
               <div className="text-xs text-slate-300">{hud.activeQuest ? `Now: ${hud.activeQuest.stepTitle}` : 'No active job'}</div>
             </div>
-            <div className="grid grid-cols-3 gap-4">
+            <div className="mb-4 grid grid-cols-3 gap-4 [@media(max-height:480px)]:mb-2 [@media(max-height:480px)]:grid-cols-4 [@media(max-height:480px)]:gap-2">
               <AppIcon label="Messages" color="#22c55e" badge={unread} onClick={() => setApp('messages')} icon={<MessageCircle className="h-7 w-7" />} />
               <AppIcon label="Map" color="#0ea5e9" onClick={() => setApp('map')} icon={<MapIcon className="h-7 w-7" />} />
               <AppIcon label="Story" color="#f59e0b" onClick={onOpenMissions} icon={<BookOpen className="h-7 w-7" />} />
@@ -125,6 +126,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                 <AppIcon label="Powers" color="#a855f7" onClick={onOpenPowers} icon={<Sparkles className="h-7 w-7" />} />
               )}
             </div>
+            {progression.prologueDone && <Reputation trust={progression.trust ?? 50} fear={progression.fear ?? 10} />}
           </div>
         )}
 
@@ -212,7 +214,7 @@ const AppIcon: React.FC<{ label: string; color: string; icon: React.ReactNode; b
   onClick,
 }) => (
   <button type="button" onClick={onClick} className="flex flex-col items-center gap-1.5 active:scale-95">
-    <span className="relative flex h-16 w-16 items-center justify-center rounded-2xl text-white shadow-lg" style={{ background: color }}>
+    <span className="relative flex h-16 w-16 items-center justify-center rounded-2xl text-white shadow-lg [@media(max-height:480px)]:h-12 [@media(max-height:480px)]:w-12" style={{ background: color }}>
       {icon}
       {!!badge && (
         <span className="absolute -right-1.5 -top-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[11px] font-bold">
@@ -349,6 +351,31 @@ const CityMap: React.FC<{ data: MapData | null; hud: HudSnapshot }> = ({ data, h
     </div>
   );
 };
+
+/** Trust (people) and Fear (criminals): what the city thinks of you. */
+const Reputation: React.FC<{ trust: number; fear: number }> = ({ trust, fear }) => (
+  <div className="mt-auto shrink-0 rounded-2xl bg-white/5 p-3 pt-2.5">
+    <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">Your reputation</div>
+    <RepBar label="Trust" sub="what people think" value={trust} word={trustLabel(trust)} color="#34d399" />
+    <RepBar label="Fear" sub="what criminals think" value={fear} word={fearLabel(fear)} color="#fb7185" />
+  </div>
+);
+
+const RepBar: React.FC<{ label: string; sub: string; value: number; word: string; color: string }> = ({ label, sub, value, word, color }) => (
+  <div className="mb-1.5 last:mb-0">
+    <div className="flex items-baseline justify-between text-xs">
+      <span className="font-bold text-white">
+        {label} <span className="font-normal text-slate-400">· {sub}</span>
+      </span>
+      <span className="font-bold" style={{ color }}>
+        {word}
+      </span>
+    </div>
+    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-700">
+      <div className="h-full rounded-full" style={{ width: `${value}%`, background: color }} />
+    </div>
+  </div>
+);
 
 const MapBtn: React.FC<{ onClick: () => void; label: string; children: React.ReactNode }> = ({ onClick, label, children }) => (
   <button type="button" aria-label={label} onClick={onClick} className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-950/85 text-white shadow active:scale-95">

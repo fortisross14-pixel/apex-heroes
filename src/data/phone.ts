@@ -34,7 +34,7 @@ export function contactForSpeaker(speaker: string): string {
 export interface ReplyPrompt {
   id: string;
   contactId: string;
-  options: { label: string; reply: string }[];
+  options: { label: string; reply: string; trust?: number; fear?: number }[];
 }
 
 /** Scripted questions you answer from the phone. */
@@ -45,6 +45,14 @@ export const REPLIES: Record<string, ReplyPrompt> = {
     options: [
       { label: 'On my way!', reply: 'Legend. Pick it up from Marcus at Bell’s Market, two doors down from you. Then Genesis Lab, Midtown.' },
       { label: 'Double pay? Deal.', reply: 'Ha, knew that would wake you up. Marcus at Bell’s Market has it. Deliver to Genesis Lab, Midtown.' },
+    ],
+  },
+  thorne_wake: {
+    id: 'thorne_wake',
+    contactId: 'thorne',
+    options: [
+      { label: 'Is everyone okay?', reply: 'Everyone’s alive. Thanks to you. Come when you can stand.', trust: 3 },
+      { label: 'Where is he. Now.', reply: 'You can’t beat him yet. Come to the lab first. Please.', fear: 3 },
     ],
   },
   mom_rent: {

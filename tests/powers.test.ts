@@ -34,6 +34,8 @@ function base(over: Partial<PlayerProgression> = {}): PlayerProgression {
     prologueDone: true,
     saveVersion: 5,
     crimesStopped: 0,
+    trust: 50,
+    fear: 10,
     completedMainChapters: 0,
     completedQuestIds: [],
     visitedDistricts: [],

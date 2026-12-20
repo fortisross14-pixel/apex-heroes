@@ -1351,6 +1351,13 @@ export function buildCityWorld(textures: CityTextures): CityWorld {
     }
 
     for (const npc of npcs) {
+      const shown = prog.completedMainChapters >= (npc.def.appearsAfterChapter ?? 0) && (prog.prologueDone || !npc.def.appearsAfterChapter);
+      npc.mesh.visible = shown;
+      if (!shown) {
+        npc.markerMode = 'none';
+        npc.markerGroup.visible = false;
+        continue;
+      }
       if (activeTargetNpcIds.has(npc.def.id)) {
         npc.markerMode = 'objective';
         npc.markerGroup.visible = true;
