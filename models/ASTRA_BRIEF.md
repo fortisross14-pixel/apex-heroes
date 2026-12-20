@@ -99,6 +99,7 @@ The game has real physics. For every breakable prop and vehicle also ship `<name
 | people/dev.glb | Rail engineer, hard hat | CIV |
 | people/jules.glb | Courier dispatcher, cap, headset, Swift Couriers orange | CIV |
 | people/silk.glb | Velvet Row informant, sharp purple suit, sunglasses | CIV |
+| people/kai.glb | Kai Okafor, teenage dock kid with new powers: teal hoodie, cyan glow on hands | CIV + `cast` |
 | people/officer.glb | Police officer (precinct, crime scenes) | CIV |
 | people/clerk.glb | Shop/diner worker, apron, recolourable | CIV |
 
