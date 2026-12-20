@@ -81,7 +81,7 @@ export const OriginModal: React.FC<OriginModalProps> = ({ initialProfile, onPrev
         <div className="flex-1 space-y-3 overflow-y-auto p-4">
           {step === 0 && (
             <>
-              <p className="text-sm text-slate-300">The blast changed you. Your strain gives +10% power to its tomes. Later tomes can come from any strain.</p>
+              <p className="text-sm text-slate-300">The light inside you is looking for a shape. Your strain is what it becomes: +10% power to its tomes. Later tomes can come from any strain.</p>
               <div className="grid grid-cols-2 gap-2">
                 {STRAINS.map((s) => {
                   const active = s.id === strainId;

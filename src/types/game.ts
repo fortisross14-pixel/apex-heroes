@@ -438,6 +438,8 @@ export interface HudSnapshot {
   servicePrompt: { kind: import('../data/places').ServiceKind; label: string } | null;
   /** seconds left of the diner's bonus XP */
   wellFedLeft: number;
+  /** in-game time, e.g. "7:42 AM" */
+  clock: string;
   /** quest items carried */
   items: { id: string; name: string }[];
   /** metres to the current goal (through doors), null if none */

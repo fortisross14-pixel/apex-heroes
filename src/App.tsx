@@ -9,6 +9,7 @@ import { PowersModal } from './components/PowersModal';
 import { StoryIntroModal } from './components/StoryIntroModal';
 import { PhoneModal } from './components/PhoneModal';
 import { NpcActionSheet } from './components/NpcActionSheet';
+import { AccidentOverlay } from './components/AccidentOverlay';
 import { LossOverlay } from './components/LossOverlay';
 import { applyRep, mealPrice, tipPrice } from './game/reputation';
 import { CaseBoardModal } from './components/CaseBoardModal';
@@ -158,6 +159,7 @@ const INITIAL_HUD: HudSnapshot = {
   doorPrompt: null,
   servicePrompt: null,
   wellFedLeft: 0,
+  clock: '8:00 AM',
   items: [],
   goalDistance: null,
 };
@@ -179,7 +181,7 @@ export default function App() {
   const touchModeRef = useRef(touchMode);
   touchModeRef.current = touchMode;
 
-  const [screen, setScreen] = useState<'title' | 'origin' | 'intro' | 'playing'>('title');
+  const [screen, setScreen] = useState<'title' | 'accident' | 'origin' | 'intro' | 'playing'>('title');
   const [actionNpcId, setActionNpcId] = useState<string | null>(null);
   const [talkLines, setTalkLines] = useState<string[] | null>(null);
   const [flash, setFlash] = useState(false);
@@ -288,11 +290,9 @@ export default function App() {
       },
       onQuestComplete: (quest) => {
         if (quest.id === 'prologue') {
-          // The Genesis accident: flash, shake, then choose who you become
-          engineRef.current?.playGenesisAccident();
-          setFlash(true);
-          window.setTimeout(() => setScreen('origin'), 1400);
-          window.setTimeout(() => setFlash(false), 2200);
+          // The Genesis accident: a short cutscene, then choose who you become
+          setScreen('accident');
+          engineRef.current?.startGenesisAccident();
           return;
         }
         setProgression((prev) => {
@@ -376,6 +376,7 @@ export default function App() {
 
   // Pause simulation whenever Title, Creator, Story Intro, or any RPG modal is open
   useEffect(() => {
+    if (screen === 'accident') return; // the cutscene drives the engine itself
     const shouldPause = screen !== 'playing' || activeModal !== 'none';
     engineRef.current?.setPaused(shouldPause);
   }, [screen, activeModal]);
@@ -723,6 +724,16 @@ export default function App() {
       )}
 
       {/* Genesis awakening: strain, first power, name & look */}
+
+      {screen === 'accident' && (
+        <AccidentOverlay
+          onBeat={(i) => engineRef.current?.setAccidentBeat(i)}
+          onDone={() => {
+            engineRef.current?.endGenesisAccident();
+            setScreen('origin');
+          }}
+        />
+      )}
 
       {screen === 'origin' && (
         <OriginModal

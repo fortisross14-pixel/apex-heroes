@@ -184,3 +184,10 @@ Tap-to-lock-on, perfect dodge with slow-motion, counters on telegraphed attacks,
 | 6 | Acts 2–3 | Velvet Row, remaining chapters, bosses, endings |
 
 Phases 1–4 work with placeholder art; Astra models drop in at phase 5.
+
+## 6d. Look and art pipeline (as built)
+- **Genesis accident:** a short letterboxed cutscene in the lab (alarm, the core cracks, energy pours into you, health drains to almost zero, white-out, "your heart stops"), then the strain choice. Skippable.
+- **Day and night:** a full day lasts 16 minutes of play. Gradient sky with sun and stars, sunset colours, moonlit nights with lit windows, glowing street lamps and light pools, steam from street vents. The phone clock follows it. Rooms indoors keep daylight.
+- **Astra's models in game:** hero, all enemies and bosses (Voss changes to his Apex form at phase 3), 10 civilian types (walk, flee, cheer, film fights on phones), the story cast and shop staff.
+- **Asset slots:** the build lists every file under `public/models` and `public/textures`. Any file Astra pushes to `main` at a path from the brief replaces its placeholder on the next deploy, with no code change: vehicles, props (tree, lamp, hydrant, crate, barrier), landmarks with named moving parts, furniture, and facade textures.
+- **Map:** parks, sea, roads with centre lines, building shadows, and each district's name with its level range.

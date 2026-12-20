@@ -1,9 +1,14 @@
 # Apex Genesis — Model Brief for Astra
 
 Low-poly stylized superhero city game, mobile (phone/tablet, WebGL via three.js). Light, bright, comic tone.
-Read only this file. Do batches in order; stop after each batch for review.
+Read only this file. Do batches in order.
 
-**Status:** Batch 1 (hero) ✅ and Batch 2 (enemies and bosses) ✅ received. **Next: Batch 3 (people), then 4 → 7.** Textures come with each batch (see Textures).
+**How to deliver (new):** push your files straight to `main` at the exact paths below. You do not need to wait for anyone.
+The game looks for every file listed here and uses a placeholder until it exists; each push to `main` rebuilds the live
+game within a few minutes, so your work shows up on its own. Keep file names and node/material names exactly as written.
+If a file breaks something, just push a fixed version at the same path. Post a short note when a batch is done.
+
+**Status:** Batches 1 (hero), 2 (enemies, bosses) and 3 (people) ✅ received and live in the game. **Next: Batch 5 (city look), then 4, 6, 7.**
 
 ## Tools you may use
 - **Blender MCP** (github.com/ahujasid/blender-mcp) to build, rig and export.
@@ -104,11 +109,26 @@ The game has real physics. For every breakable prop and vehicle also ship `<name
 | people/clerk.glb | Shop/diner worker, apron, recolourable | CIV |
 
 ## Batch 4 — Vehicles (no skeleton; wheels as separate nodes `wheel_fl/fr/rl/rr`)
-sedan, taxi, van, bus, police_car, syndicate_truck, armoured_truck, sports_car → `vehicles/<name>.glb`. Destroyed variant: `vehicles/<name>_wreck.glb`.
+`vehicles/<name>.glb`, front faces +Z, about 4.2 m long for a sedan. Traffic uses `sedan`, `taxi`, `van`, `sports_car`, `bus` (whichever exist).
+Also `police_car`, `syndicate_truck`, `armoured_truck` for missions. Destroyed variant: `vehicles/<name>_wreck.glb`.
 
-## Batch 5 — City kits (modular, snap on a 4 m grid, no animation)
-Per district, in `city/<district>/`: `wall`, `wall_window`, `storefront`, `corner`, `roof`, `roof_edge`, `door`, plus one landmark (`landmark.glb`). The landmarks already exist in the game as placeholders: match their size and idea, keep moving parts as separate named nodes.
-| District | Look | Landmark (size) | Moving nodes |
+## Batch 5 — City look (do this next)
+Buildings in the game are simple boxes, so the look comes from **facade textures**, not wall-piece models (thousands of
+modules would be too heavy for phones). Plus one landmark model per district.
+
+**5a. Facade textures** in `public/textures/city/` (PNG, 512 × 512, tileable left↔right and top↔bottom, one tile = 2 floors × 4 windows, about 8 m × 8 m):
+| File | District look |
+|---|---|
+| `brick_facade.png` | Old Brick Quarter: brownstones, white sash windows, stone bands, fire-escape hints |
+| `glass_facade.png` | Midtown: blue glass curtain wall, thin steel mullions |
+| `industrial_facade.png` | Rail Yard: corrugated steel, high strip windows, hazard stripe at the base |
+| `harbor_facade.png` | Harborfront: painted timber, warehouse windows |
+| `velvet_facade.png` | Velvet Row: dark plum walls, gold trim, neon window frames |
+
+Optional night version of each, same name ending `_facade_night.png`: black everywhere except lit windows (warm yellow), neon in colour. Without it the game lights windows by itself.
+
+**5b. Landmarks** in `public/models/city/<district>/landmark.glb`. Match the placeholder size; origin at the base centre; moving parts as separate nodes with these exact names:
+| Folder | Look | Landmark (size) | Moving nodes |
 |---|---|---|---|
 | brick | Brownstones, fire escapes | Clock Tower, brick + green roof (8 × 8 × 47 m) | `hand_hour`, `hand_minute` |
 | green | Park pavilions, terraces | Sky Wheel, Ferris wheel (30 m wheel, 12 cabins) | `wheel`, `cabin_1…12` |
@@ -118,10 +138,11 @@ Per district, in `city/<district>/`: `wall`, `wall_window`, `storefront`, `corne
 | velvet | Neon clubs, casino | Velvet Crown Casino with a gold crown on top (24 × 20 m, 32 m) | `crown`; neon on a material named `neon` |
 
 ## Batch 6 — Props (in `props/`)
-lamp, bench, hydrant, kiosk, billboard, scaffolding, crate, barrier, traffic_light, bus_stop, tree, planter, trash_bin, atm. Breakable ones also as `<name>_broken.glb`.
+Already wired (they replace placeholders as soon as they exist): `tree` (about 4.6 m tall), `lamp` (street lamp, 5 m, light head on a material named `glow`), `hydrant`, `crate`, `barrier`.
+Also wanted: bench, kiosk, billboard, scaffolding, traffic_light, bus_stop, planter, trash_bin, atm. Breakable ones also as `<name>_broken.glb`.
 
 ## Batch 7 — Interiors (in `interiors/`, no animation)
-The game has rooms you walk into. Furniture, 1 unit = 1 m, origin at floor centre, front faces +Z, ≤ 400 triangles each, one 512² atlas shared by the whole set.
+The game has rooms you walk into. Each file replaces the placeholder of the same name and is scaled to its size. Furniture, 1 unit = 1 m, origin at floor centre, front faces +Z, ≤ 400 triangles each, one 512² atlas shared by the whole set.
 bed, sofa, tv (screen on a material named `screen`), counter, table, chair, shelf, plant, desk, rug, fridge, lab_bench, canister (glowing liquid on a material named `glow`), register, booth, locker, cell, laundry_pile, floor_lamp, card_table, slot_machine, bar_counter.
 Sizes the game already uses (w × h × d): bed 2.2 × 0.6 × 3 · sofa 2.6 × 0.9 × 1 · counter 3 × 1 × 0.8 · shelf 2.6 × 1.9 × 0.6 · booth 2.4 × 0.8 × 1.8 · lab_bench 3.2 × 0.95 × 1.1 · cell 3 × 2.6 × 2.6.
 

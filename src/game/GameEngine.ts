@@ -30,6 +30,9 @@ import { buildHeroRig, HeroRig } from './heroBuilder';
 import { ActiveSpec, Kit, StatusApply } from '../data/tomes';
 import { compileKit, defaultPassives, heroAttachments, visualRanks } from './powerSystem';
 import { AttachmentId, HeroAnim, HeroModel, isHeroModelReady, preloadHeroModels } from './heroModel';
+import { Atmosphere } from './atmosphere';
+import { AssetSlots } from './assetSlots';
+import { CIV_FILES, NPC_MODEL, PersonModel, attachPerson, playPerson, preloadPeopleModels } from './peopleModels';
 import { EnemyModelFile, attachEnemyModel, playEnemyAnim, preloadEnemyModels, updateEnemyModel } from './enemyModels';
 import type { Physics } from './physics';
 import { buildAllPlaces, drawTv, setHeadlines, type BuiltPlace } from './interiors';
@@ -213,6 +216,8 @@ export class GameEngine {
   private enemies: EnemyEntity[] = [];
   /** defeated enemies playing their death clip before removal */
   private dyingEnemies: { e: EnemyEntity; t: number }[] = [];
+  /** shop staff and patrons inside places */
+  private decorPeople: PersonModel[] = [];
   private projectiles: Projectile[] = [];
   private debris: DebrisPiece[] = [];
   private rings: ShockwaveRing[] = [];
@@ -322,6 +327,11 @@ export class GameEngine {
   private tvTimer = 0;
   private tvIndex = 0;
   private sun: THREE.DirectionalLight | null = null;
+  private hemi: THREE.HemisphereLight | null = null;
+  private atmo!: Atmosphere;
+  private assets = new AssetSlots();
+  /** cutscene light dimmer (1 = normal) */
+  private sceneDim = 1;
   private raycaster = new THREE.Raycaster();
   private lastLookTouchX = 0;
   private lastLookTouchY = 0;
@@ -357,6 +367,9 @@ export class GameEngine {
     this.progression = initialProgression;
     this.callbacks = callbacks;
     void preloadEnemyModels();
+    void preloadPeopleModels().then(() => {
+      if (!this.disposed) this.attachPeopleModels();
+    });
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -398,6 +411,7 @@ export class GameEngine {
     // Sunlit Daylight Rig (Warm Golden Sun + Sky Hemisphere + Rim Fill)
     const hemi = new THREE.HemisphereLight(0xbbe6ff, 0x6b7280, 0.95);
     this.scene.add(hemi);
+    this.hemi = hemi;
 
     const sun = new THREE.DirectionalLight(0xfff2d6, 2.05);
     sun.position.set(58, 92, 46);
@@ -426,6 +440,9 @@ export class GameEngine {
     const textures = createCityTextures(maxAniso);
     this.city = buildCityWorld(textures);
     this.scene.add(this.city.group);
+    this.atmo = new Atmosphere(this.scene, this.renderer, { hemi, sun, fill });
+    this.atmo.scanCity(this.city.group);
+    this.atmo.setClouds(this.city.clouds);
     this.city.updateNpcMarkers(this.progression, null);
     this.places = buildAllPlaces();
     for (const pl of this.places) {
@@ -433,6 +450,7 @@ export class GameEngine {
       this.scene.add(pl.doorMarker);
       if (pl.tv) drawTv(pl.tv, 0);
     }
+    this.assets.apply(this.city, this.places);
     // physics engine (WASM) loads in the background; until then debris uses the simple fallback
     void import('./physics')
       .then(async (m) => {
@@ -695,6 +713,189 @@ export class GameEngine {
   }
 
   /** Scene 0 climax: the Genesis canister blows up in the hero's hands. */
+  // ---------------- The Genesis accident (cutscene at the end of the prologue) ----------------
+  private cine: {
+    t: number;
+    beat: number;
+    core: THREE.Mesh;
+    halo: THREE.Mesh;
+    light: THREE.PointLight;
+    tendrils: THREE.Mesh[];
+    hpTarget: number;
+    focus: THREE.Vector3;
+    roomLights: { l: THREE.PointLight; c: THREE.Color; i: number }[];
+  } | null = null;
+
+  /** Start the lab accident. The App's overlay then calls setAccidentBeat for each line. */
+  public startGenesisAccident() {
+    this.endGenesisAccident();
+    const thorne = this.city.npcs.find((n) => n.def.id === 'npc_thorne');
+    const tp = thorne ? thorne.mesh.position : new THREE.Vector3(this.playerPos.x + 2, 0, this.playerPos.z);
+    // the parcel floats between you and Thorne
+    const focus = new THREE.Vector3((this.playerPos.x * 2 + tp.x) / 3, 1.15, (this.playerPos.z * 2 + tp.z) / 3);
+    this.playerYaw = Math.atan2(focus.x - this.playerPos.x, focus.z - this.playerPos.z);
+    this.heroRig.root.rotation.y = this.playerYaw;
+    this.playerVel.set(0, 0, 0);
+    this.autoWalk = null;
+    const core = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.22, 1),
+      new THREE.MeshStandardMaterial({ color: '#7dd3fc', emissive: '#38bdf8', emissiveIntensity: 1.2, roughness: 0.2, metalness: 0.3 }),
+    );
+    core.position.copy(focus);
+    const halo = new THREE.Mesh(
+      new THREE.SphereGeometry(0.5, 20, 14),
+      new THREE.MeshBasicMaterial({ color: '#0ea5e9', transparent: true, opacity: 0.18, depthWrite: false }),
+    );
+    halo.position.copy(focus);
+    const light = new THREE.PointLight('#38bdf8', 6, 9, 1.5);
+    light.position.copy(focus);
+    this.scene.add(core, halo, light);
+    const roomLights: { l: THREE.PointLight; c: THREE.Color; i: number }[] = [];
+    this.inside?.group.traverse((o) => {
+      const l = o as THREE.PointLight;
+      if (l.isPointLight) roomLights.push({ l, c: l.color.clone(), i: l.intensity });
+    });
+    this.cine = { t: 0, beat: 0, core, halo, light, tendrils: [], hpTarget: this.hp, focus, roomLights };
+    this.setPaused(false);
+  }
+
+  public setAccidentBeat(beat: number) {
+    const c = this.cine;
+    if (!c) return;
+    c.beat = beat;
+    const { x, z } = this.playerPos;
+    if (beat === 2) {
+      soundEngine.playTelegraphWarning();
+      this.shakeIntensity = 0.25;
+    }
+    if (beat === 3) soundEngine.playTelegraphWarning();
+    if (beat === 4) {
+      // the canister cracks: energy ribbons reach for you
+      soundEngine.playShatter(1.2);
+      soundEngine.playFx('magic');
+      for (let i = 0; i < 5; i++) {
+        const t = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.05, 0.1, 1, 6, 1, true),
+          new THREE.MeshBasicMaterial({ color: i % 2 ? '#7dd3fc' : '#0284c7', transparent: true, opacity: 0.9, depthWrite: false }),
+        );
+        this.scene.add(t);
+        c.tendrils.push(t);
+      }
+      this.heroModel?.play('stagger');
+      c.hpTarget = this.maxHp * 0.35;
+    }
+    if (beat === 5) {
+      soundEngine.playFx('mind');
+      this.heroModel?.play('hit');
+      c.hpTarget = Math.max(1, this.maxHp * 0.03);
+    }
+    if (beat === 6) {
+      // the blast
+      soundEngine.playShatter(2);
+      soundEngine.playFx('crash', 1.4);
+      this.shakeIntensity = 1.2;
+      this.spawnShockwave(c.focus.x, 0.4, c.focus.z, 12, 0x38bdf8);
+      this.spawnShockwave(c.focus.x, 1.2, c.focus.z, 8, 0xf8fafc);
+      this.spawnDebrisBurst(c.focus.x, 1.2, c.focus.z, 30, 0x38bdf8);
+      this.spawnDebrisBurst(x, 1.2, z, 16, 0xf59e0b);
+      this.heroModel?.play('death');
+      c.core.visible = false;
+      for (const t of c.tendrils) t.visible = false;
+      c.light.intensity = 40;
+    }
+  }
+
+  private setSceneDim(d: number) {
+    this.sceneDim = d;
+  }
+
+  /** in-game clock for the phone */
+  public get clock(): string {
+    return this.atmo.clock();
+  }
+
+  public endGenesisAccident() {
+    const c = this.cine;
+    if (!c) return;
+    this.scene.remove(c.core, c.halo, c.light);
+    for (const t of c.tendrils) this.scene.remove(t);
+    for (const r of c.roomLights) {
+      r.l.color.copy(r.c);
+      r.l.intensity = r.i;
+    }
+    this.setSceneDim(1);
+    this.cine = null;
+  }
+
+  private updateCinematic(dt: number) {
+    const c = this.cine!;
+    c.t += dt;
+    const b = c.beat;
+    // the core swells and flickers as it destabilises
+    const unstable = Math.min(1, b / 5);
+    const pulse = 1 + Math.sin(c.t * (4 + unstable * 18)) * (0.08 + unstable * 0.25);
+    c.core.scale.setScalar((1 + unstable * 1.4) * pulse);
+    c.core.rotation.y += dt * (1 + unstable * 8);
+    c.core.rotation.x += dt * 0.7;
+    c.halo.scale.setScalar((1 + unstable * 1.3) * pulse);
+    (c.halo.material as THREE.MeshBasicMaterial).opacity = 0.18 + unstable * 0.17;
+    if (b < 6) c.light.intensity = 4 + unstable * 26 * pulse;
+    else c.light.intensity = Math.max(0, c.light.intensity - dt * 30);
+    // alarm: room lights flash red, the rest of the room goes dark so the core stands out
+    const alarm = b >= 2 && b < 6;
+    const wantDim = b >= 1 && b < 6 ? 0.35 : b >= 6 ? 0.6 : 1;
+    this.setSceneDim(this.sceneDim + (wantDim - this.sceneDim) * Math.min(1, dt * 2));
+    for (const r of c.roomLights) {
+      const on = alarm && Math.sin(c.t * 7) > 0;
+      if (on) r.l.color.set('#ef4444');
+      else r.l.color.copy(r.c);
+      r.l.intensity = r.i * (alarm ? (on ? 0.7 : 0.25) : this.sceneDim);
+    }
+    if (alarm && Math.floor(c.t * 1.1) !== Math.floor((c.t - dt) * 1.1)) soundEngine.playTelegraphWarning();
+    this.shakeIntensity = Math.max(this.shakeIntensity, b >= 2 && b < 6 ? 0.08 + (b - 2) * 0.06 : 0);
+    // energy ribbons from the core to your chest and hands
+    c.tendrils.forEach((t, i) => {
+      const end = new THREE.Vector3(
+        this.playerPos.x + Math.sin(c.t * 9 + i * 2) * 0.35,
+        this.playerPos.y + 0.9 + (i % 3) * 0.35 + Math.sin(c.t * 13 + i) * 0.1,
+        this.playerPos.z + Math.cos(c.t * 11 + i) * 0.35,
+      );
+      const mid = c.focus.clone().add(end).multiplyScalar(0.5);
+      t.position.copy(mid);
+      t.scale.set(1 + Math.sin(c.t * 20 + i) * 0.4, c.focus.distanceTo(end), 1);
+      t.lookAt(end);
+      t.rotateX(Math.PI / 2);
+    });
+    // health drains away
+    if (this.hp > c.hpTarget) {
+      const before = Math.ceil(this.hp);
+      this.hp = Math.max(c.hpTarget, this.hp - this.maxHp * 0.45 * dt);
+      if (Math.floor(c.t * 3) !== Math.floor((c.t - dt) * 3)) {
+        this.pushDamageTag(this.playerPos.x, this.playerPos.y + 2.1, this.playerPos.z, `${before - Math.ceil(this.hp) || 1}`, 'hit');
+      }
+    }
+    if (this.heroModel && b < 4 && !this.heroModel.busy) this.heroModel.play('idle');
+    this.heroModel?.update(dt);
+    this.updateVfx(dt);
+    // slow cinematic orbit around you and the core
+    const ang = 0.9 + c.t * 0.12;
+    const dist = b >= 6 ? 3.2 : 4.4 - Math.min(1.4, b * 0.25);
+    const mid = new THREE.Vector3((this.playerPos.x + c.focus.x) / 2, 1.2, (this.playerPos.z + c.focus.z) / 2);
+    const shake = this.shakeIntensity * 0.25;
+    this.camera.position.set(
+      mid.x + Math.sin(this.playerYaw + ang) * dist + (Math.random() - 0.5) * shake,
+      (b >= 6 ? 3.6 : 1.9) + (Math.random() - 0.5) * shake,
+      mid.z + Math.cos(this.playerYaw + ang) * dist + (Math.random() - 0.5) * shake,
+    );
+    this.camera.lookAt(mid.x, b >= 6 ? 0.4 : 1.25, mid.z);
+    this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 1.2);
+    this.hudEmitAccum += dt;
+    if (this.hudEmitAccum >= 0.065) {
+      this.hudEmitAccum = 0;
+      this.emitHud();
+    }
+  }
+
   public playGenesisAccident() {
     const { x, z } = this.playerPos;
     soundEngine.playShatter(2);
@@ -1381,6 +1582,28 @@ export class GameEngine {
     this.scene.add(enemy.mesh);
     this.enemies.push(enemy);
     return enemy;
+  }
+
+  /** Swap the procedural pedestrians, story cast and shop staff for Astra's people. */
+  private attachPeopleModels() {
+    this.city.civilians.forEach((civ, i) => {
+      if (civ.model) return;
+      civ.model = attachPerson(civ.mesh, CIV_FILES[i % CIV_FILES.length], 1.62 + ((i * 7) % 5) * 0.05);
+    });
+    for (const npc of this.city.npcs) {
+      const file = NPC_MODEL[npc.def.id];
+      if (!file || npc.model) continue;
+      npc.model = attachPerson(npc.mesh, file, 1.8, [npc.markerGroup]);
+    }
+    const LOOK_FILE: Record<string, string> = { clerk: 'clerk', officer: 'officer', scientist: 'civ_04', patron: 'civ_06' };
+    let n = 0;
+    for (const pl of this.places) {
+      for (const p of pl.people) {
+        const file = p.look === 'patron' ? CIV_FILES[(n++ * 3) % CIV_FILES.length] : LOOK_FILE[p.look] ?? 'civ_01';
+        const pm = attachPerson(p.root, file, 1.75, p.keep);
+        if (pm) this.decorPeople.push(pm);
+      }
+    }
   }
 
   /** Which of Astra's models an enemy uses (brawlers change look by district). */
@@ -3639,6 +3862,13 @@ export class GameEngine {
     }
 
     this.updateAmbientCity(dt);
+    this.atmo.update(dt, this.camera.position, !!this.inside, this.sceneDim);
+    this.assets.update(dt, this.elapsedTime);
+
+    if (this.cine) {
+      this.updateCinematic(dt);
+      return;
+    }
 
     if (this.isPaused) {
       // Sweeping sunlit skyline camera orbit on Main Menu / Modals
@@ -4579,7 +4809,14 @@ export class GameEngine {
         npc.markerDiamond.position.y = Math.sin(this.elapsedTime * 3.5) * 0.14;
       }
       npc.head.rotation.y = Math.sin(this.elapsedTime * 1.3 + npc.def.position.x) * 0.2;
+      if (npc.model && npc.mesh.visible) {
+        const near = Math.hypot(npc.def.position.x - this.playerPos.x, npc.def.position.z - this.playerPos.z) < 5;
+        playPerson(npc.model, near ? 'talk' : 'idle');
+        npc.model.mixer.update(dt);
+        if (near) npc.mesh.rotation.y = Math.atan2(this.playerPos.x - npc.mesh.position.x, this.playerPos.z - npc.mesh.position.z);
+      }
     }
+    if (this.inside) for (const pm of this.decorPeople) pm.mixer.update(dt);
 
     // Strolling civilians (flee enemies, cheer for a trusted hero, back away from a feared one)
     const lowTrust = (this.progression.trust ?? 50) < 35;
@@ -4599,6 +4836,10 @@ export class GameEngine {
           this.playerPos.x - civ.position.x,
           this.playerPos.z - civ.position.z,
         );
+        if (civ.model) {
+          playPerson(civ.model, 'cheer');
+          civ.model.mixer.update(dt);
+        }
         continue;
       }
 
@@ -4613,6 +4854,24 @@ export class GameEngine {
       }
       if (!threatPos && lowTrust && civ.position.distanceTo(this.playerPos) < 7) threatPos = this.playerPos;
       const threat = threatPos;
+      // a fight a little further off: stop and film it
+      let filming: THREE.Vector3 | null = null;
+      if (!threat && civ.model) {
+        for (const e of this.enemies) {
+          if (!e.alive) continue;
+          const d = e.mesh.position.distanceTo(civ.position);
+          if (d < 26 && this.playerPos.distanceTo(civ.position) < 30) {
+            filming = e.mesh.position;
+            break;
+          }
+        }
+      }
+      if (filming) {
+        civ.mesh.rotation.y = Math.atan2(filming.x - civ.position.x, filming.z - civ.position.z);
+        playPerson(civ.model!, (civ.phase * 10) % 3 < 2 ? 'phone_film' : 'idle');
+        civ.model!.mixer.update(dt);
+        continue;
+      }
 
       if (threatPos) {
         _tmpVec2.subVectors(civ.position, threatPos);
@@ -4640,6 +4899,12 @@ export class GameEngine {
       civ.position.z = Math.max(-cityR, Math.min(62, civ.position.z));
       civ.mesh.position.copy(civ.position);
 
+      if (civ.model) {
+        playPerson(civ.model, threat ? 'flee' : 'walk', threat ? 1 : civ.speed / 2.4);
+        // freeze far-off crowds to save time on phones
+        if (Math.abs(civ.position.x - this.playerPos.x) < 50 && Math.abs(civ.position.z - this.playerPos.z) < 50) civ.model.mixer.update(dt);
+        continue;
+      }
       const swing = Math.sin(this.elapsedTime * (threat ? 13 : 6.5) + civ.phase) * 0.55;
       civ.leftLeg.rotation.x = swing;
       civ.rightLeg.rotation.x = -swing;
@@ -4958,6 +5223,7 @@ export class GameEngine {
       doorPrompt: this.doorPrompt ? { label: this.doorPrompt.label, kind: this.doorPrompt.kind } : null,
       servicePrompt: this.doorPrompt ? null : this.servicePrompt,
       wellFedLeft: Math.max(0, Math.round(this.wellFedUntil - this.elapsedTime)),
+      clock: this.atmo.clock(),
       items: this.heldItems.map((i) => ({ ...i })),
       goalDistance: this.goalDistance(),
     };

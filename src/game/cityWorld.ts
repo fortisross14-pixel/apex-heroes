@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { PersonModel } from './peopleModels';
 import { buildLandmarks, LANDMARKS, type BuiltLandmarks } from './landmarks';
 import { NPCS } from '../data/npcs';
 import { getContextualQuestForNpc, getNextMainChapter, PROLOGUE_QUEST, QUESTS } from '../data/missions';
@@ -72,6 +73,7 @@ export interface NpcEntity {
   rightArm: THREE.Object3D;
   head: THREE.Object3D;
   markerMode: 'none' | 'main' | 'side' | 'objective';
+  model?: PersonModel | null;
 }
 
 export interface CivilianEntity {
@@ -88,6 +90,7 @@ export interface CivilianEntity {
   phase: number;
   cheerTimer: number;
   fleeTimer: number;
+  model?: PersonModel | null;
 }
 
 export interface CityWorld {

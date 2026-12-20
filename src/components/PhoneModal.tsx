@@ -84,7 +84,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
       >
         {/* status bar */}
         <div className="flex shrink-0 items-center justify-between bg-slate-900 px-4 py-1.5 text-[11px] text-slate-300">
-          <span className="font-mono-num">7:4{Math.min(9, 2 + Math.floor(progression.level / 3))} AM</span>
+          <span className="font-mono-num">{hud.clock}</span>
           <span className="font-display font-bold tracking-wide text-slate-100">{progression.heroProfile.name}’s phone</span>
           <button type="button" aria-label="Close phone" onClick={onClose} className="rounded-full p-1 hover:bg-white/10">
             <X className="h-4 w-4" />
@@ -239,17 +239,28 @@ const CityMap: React.FC<{ data: MapData | null; hud: HudSnapshot }> = ({ data, h
   const player = hud.place && data ? data.doors.find((d) => d.full === hud.place!.name) ?? hud.playerPos : hud.playerPos;
   const c = center ?? { x: player.x, z: player.z };
 
-  const cells = useMemo(() => {
-    if (!data) return [];
-    const out: { x: number; z: number; color: string }[] = [];
+  const { cells, labels } = useMemo(() => {
+    if (!data) return { cells: [], labels: [] };
+    const out: { x: number; z: number; color: string; kind: 'sea' | 'park' | 'land' }[] = [];
+    const sums = new Map<string, { x: number; z: number; n: number; name: string; lv: string; color: string }>();
     const step = 12;
     for (let x = data.minX; x < data.maxX; x += step) {
       for (let z = data.minZ; z < data.maxZ; z += step) {
-        if (z + step / 2 > 66) out.push({ x, z, color: '#0c4a6e' });
-        else out.push({ x, z, color: getDistrictAt(x + step / 2, z + step / 2).accentHex });
+        if (z + step / 2 > 66) {
+          out.push({ x, z, color: '#0b3b5c', kind: 'sea' });
+          continue;
+        }
+        const d = getDistrictAt(x + step / 2, z + step / 2);
+        out.push({ x, z, color: d.id === 'meridian_green' ? '#166534' : d.accentHex, kind: d.id === 'meridian_green' ? 'park' : 'land' });
+        const acc = sums.get(d.id) ?? { x: 0, z: 0, n: 0, name: d.name, lv: `Lv ${d.minLevel}–${d.maxLevel}`, color: d.accentHex };
+        acc.x += x + step / 2;
+        acc.z += z + step / 2;
+        acc.n++;
+        sums.set(d.id, acc);
       }
     }
-    return out;
+    const labels = [...sums.values()].map((a) => ({ x: a.x / a.n, z: a.z / a.n, name: a.name, lv: a.lv, color: a.color }));
+    return { cells: out, labels };
   }, [data]);
 
   if (!data) return <div className="flex-1 p-6 text-center text-sm text-slate-400">Map loading…</div>;
@@ -284,14 +295,41 @@ const CityMap: React.FC<{ data: MapData | null; hud: HudSnapshot }> = ({ data, h
         onPointerUp={onUp}
         onPointerCancel={onUp}
       >
+        <defs>
+          <pattern id="waves" width="10" height="6" patternUnits="userSpaceOnUse">
+            <path d="M0 3 Q2.5 1 5 3 T10 3" fill="none" stroke="#38bdf8" strokeOpacity={0.25} strokeWidth={0.5} />
+          </pattern>
+        </defs>
+        <rect x={data.minX - 400} y={data.minZ - 400} width={data.maxX - data.minX + 800} height={data.maxZ - data.minZ + 800} fill="#1f2937" />
         {cells.map((cell, i) => (
-          <rect key={i} x={cell.x} y={cell.z} width={12.4} height={12.4} fill={cell.color} opacity={cell.color === '#0c4a6e' ? 1 : 0.28} />
+          <rect key={i} x={cell.x} y={cell.z} width={12.4} height={12.4} fill={cell.color} opacity={cell.kind === 'land' ? 0.22 : cell.kind === 'park' ? 0.85 : 1} />
         ))}
+        <rect x={data.minX - 400} y={66} width={data.maxX - data.minX + 800} height={400} fill="url(#waves)" />
         {data.roads.map((r, i) => (
-          <rect key={`r${i}`} x={r.x - r.w / 2} y={r.z - r.d / 2} width={r.w} height={r.d} fill="#475569" />
+          <rect key={`r${i}`} x={r.x - r.w / 2} y={r.z - r.d / 2} width={r.w} height={r.d} fill="#334155" />
+        ))}
+        {data.roads.map((r, i) =>
+          r.w > r.d ? (
+            <line key={`rl${i}`} x1={r.x - r.w / 2} y1={r.z} x2={r.x + r.w / 2} y2={r.z} stroke="#facc15" strokeOpacity={0.45} strokeWidth={0.35} strokeDasharray="2 2" />
+          ) : (
+            <line key={`rl${i}`} x1={r.x} y1={r.z - r.d / 2} x2={r.x} y2={r.z + r.d / 2} stroke="#facc15" strokeOpacity={0.45} strokeWidth={0.35} strokeDasharray="2 2" />
+          ),
+        )}
+        {data.buildings.map((b, i) => (
+          <rect key={`bs${i}`} x={b.x - b.w / 2 + 0.9} y={b.z - b.d / 2 + 0.9} width={b.w} height={b.d} fill="#020617" opacity={0.45} />
         ))}
         {data.buildings.map((b, i) => (
-          <rect key={`b${i}`} x={b.x - b.w / 2} y={b.z - b.d / 2} width={b.w} height={b.d} fill="#cbd5e1" stroke="#1e293b" strokeWidth={0.3} />
+          <rect key={`b${i}`} x={b.x - b.w / 2} y={b.z - b.d / 2} width={b.w} height={b.d} rx={0.6} fill="#e2e8f0" stroke="#475569" strokeWidth={0.3} />
+        ))}
+        {labels.map((l, i) => (
+          <g key={`dl${i}`} transform={`translate(${l.x} ${l.z + 16}) scale(${s})`} pointerEvents="none" opacity={0.7}>
+            <text textAnchor="middle" fontSize={6} fontWeight={800} fill={l.color} stroke="#0f172a" strokeWidth={1.8} paintOrder="stroke" letterSpacing={0.6}>
+              {l.name.toUpperCase()}
+            </text>
+            <text y={7} textAnchor="middle" fontSize={4.6} fontWeight={700} fill="#e2e8f0" stroke="#0f172a" strokeWidth={1.4} paintOrder="stroke">
+              {l.lv}
+            </text>
+          </g>
         ))}
         {data.doors.map((d, i) => (
           <g key={`d${i}`} transform={`translate(${d.x} ${d.z}) scale(${s})`}>

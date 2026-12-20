@@ -14,6 +14,8 @@ export interface BuiltPlace {
   /** TV screen, if the room has one: draw headlines on it */
   tv: { ctx: CanvasRenderingContext2D; tex: THREE.CanvasTexture } | null;
   doorMarker: THREE.Group;
+  /** decorative people (procedural bodies; the engine swaps in Astra's models) */
+  people: { root: THREE.Group; look: string; keep: THREE.Object3D[] }[];
 }
 
 const matCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -321,7 +323,9 @@ export function buildPlace(def: PlaceDef): BuiltPlace {
   // furniture
   const tvOut: { tv: BuiltPlace['tv'] } = { tv: null };
   for (const f of def.furniture) {
-    group.add(buildFurniture(f, def.trim, tvOut));
+    const fg = buildFurniture(f, def.trim, tvOut);
+    fg.name = `furniture:${f.kind}`;
+    group.add(fg);
     const [fw, fh, fd] = SIZES[f.kind];
     if (fh <= 0 || f.kind === 'chair' || f.kind === 'lamp') continue;
     const odd = (f.rot ?? 0) % 2 === 1;
@@ -329,6 +333,7 @@ export function buildPlace(def: PlaceDef): BuiltPlace {
   }
 
   // decorative people
+  const people: BuiltPlace['people'] = [];
   (def.people ?? []).forEach((p, i) => {
     const look = PEOPLE_LOOK[p.look];
     const fake = {
@@ -346,6 +351,7 @@ export function buildPlace(def: PlaceDef): BuiltPlace {
     const m = buildNamedNpcMesh(fake);
     m.markerGroup.visible = false;
     group.add(m.root);
+    people.push({ root: m.root, look: p.look, keep: [m.markerGroup] });
   });
 
   // lights: warm room light (no shadow, cheap) + fill
@@ -373,6 +379,7 @@ export function buildPlace(def: PlaceDef): BuiltPlace {
   doorMarker.rotation.y = def.door.yaw;
 
   return {
+    people,
     def,
     group,
     colliders,

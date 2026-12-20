@@ -301,6 +301,7 @@ export function expandCity(ctx: Ctx) {
   };
   (Object.keys(geos) as Style[]).forEach((st) => {
     if (!geos[st].length) return;
+    styleMat[st].name = `facade:${st}`;
     const m = new THREE.Mesh(mergeGeometries(geos[st]), styleMat[st]);
     m.castShadow = true;
     m.receiveShadow = true;
@@ -389,6 +390,12 @@ export function expandCity(ctx: Ctx) {
     head.setMatrixAt(i, dummy.matrix);
   });
   group.add(pole, head);
+  // spots for Astra's props/tree.glb (assetSlots swaps these instanced placeholders)
+  group.userData.instancedProps = [
+    { id: 'tree', height: 4.6, meshes: [trunk, crown], spots: treeSpots.map(([x, z], i) => [x, z, i * 2.4, 1]) },
+    { id: 'lamp', height: 5.1, meshes: [pole, head], spots: lampSpots.map(([x, z, yaw]) => [x, z, yaw, 1]) },
+  ];
+
 
   // ------------------------------------------------------------------ traffic on the new streets
   const carColors = ['#ef4444', '#f8fafc', '#0ea5e9', '#22c55e', '#facc15', '#1e293b', '#a855f7', '#f97316', '#64748b', '#14b8a6'];

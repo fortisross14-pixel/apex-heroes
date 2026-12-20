@@ -20,8 +20,8 @@ export const StoryIntroModal: React.FC<StoryIntroModalProps> = ({
   const scenes = [
     {
       eyebrow: 'The Genesis blast',
-      heading: 'The parcel was Genesis',
-      body: 'Dr. Thorne opened the door just as the canister cracked. Light. Noise. Then nothing.',
+      heading: 'You came back',
+      body: 'The Genesis core went into you. Your heart stopped, and then it started again. The light is still inside you.',
       accent: '#38bdf8',
       icon: Sparkles,
       tag: `Your strain: ${strainName}`,
@@ -29,7 +29,7 @@ export const StoryIntroModal: React.FC<StoryIntroModalProps> = ({
     {
       eyebrow: 'Hours later',
       heading: `${profile.name} wakes up`,
-      body: 'You wake on Marcus\u2019s couch. Something new lives in you. Thorne says it will grow, and that others were hit too.',
+      body: 'You wake in your own bed. Jules found you outside the lab and brought you home. Thorne says the power will grow, and that others were hit too.',
       accent: '#f59e0b',
       icon: Flame,
       tag: 'Talk to Marcus at the gold marker',
