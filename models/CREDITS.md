@@ -47,3 +47,7 @@ Original geometry and textures by Astra for Apex Genesis. Day and night facades 
 ## Batch 4 — Eight vehicles with wrecks and physics chunks
 
 Original vehicles by Astra for Apex Genesis. Sedan, taxi, van, sports car, bus, police car, Syndicate truck and armoured truck each include an intact model, a wreck and an eight-piece physics model.
+
+## Batch 6 — Street props and breakable variants
+
+Original tree, lamp, hydrant, crate, barrier, bench, kiosk, billboard, scaffolding, traffic light, bus stop, planter, trash bin and ATM by Astra for Apex Genesis. Each includes a separate physics version.
