@@ -11,7 +11,7 @@ export const PROLOGUE_QUEST: QuestDefinition = {
   district: 'brick_quarter',
   giverNpcId: 'npc_marcus',
   unlockAfterMainChapter: 0,
-  summary: 'One more delivery before your shift ends.',
+  summary: 'A rush job: Bell’s Market to the Genesis Lab.',
   npcDialogue: [],
   npcCompleteDialogue: '',
   isRepeatable: false,
@@ -27,9 +27,9 @@ export const PROLOGUE_QUEST: QuestDefinition = {
       district: 'brick_quarter',
       waypoint: { x: -18, z: 25 },
       commsOnStart: {
-        speaker: 'Dispatch',
+        speaker: 'Jules',
         role: 'Swift Couriers',
-        text: 'Last job of the day! Grab the parcel at Bell’s Market. Left stick to walk, drag right side to look.',
+        text: 'Parcel’s waiting at Bell’s Market, gold marker. Left stick to walk, drag the right side to look.',
         accent: '#f59e0b',
       },
       objectives: [{ id: 'pro_reach1', label: 'Reach Bell’s Market', targetKind: 'reach', required: 1 }],
@@ -70,9 +70,9 @@ export const PROLOGUE_QUEST: QuestDefinition = {
       district: 'midtown',
       waypoint: { x: -20, z: -15 },
       commsOnStart: {
-        speaker: 'Dispatch',
-        role: 'Swift Couriers',
-        text: 'Nice moves, hero. Now drop that parcel at the lab before they lock up.',
+        speaker: 'Dr. Aris Thorne',
+        role: 'Genesis Lab',
+        text: 'You have my canister? Bring it in slowly. It’s unstable. Do NOT drop it…',
         accent: '#f59e0b',
       },
       objectives: [{ id: 'pro_reach4', label: 'Reach the Genesis Lab', targetKind: 'reach', required: 1 }],
@@ -261,7 +261,7 @@ export const QUESTS: QuestDefinition[] = [
     summary:
       'Dr. Aris Thorne discovered Vektor meta-dampening relays bolted across Midtown Plaza & rooftops.',
     npcDialogue: [
-      'Thank you for coming. I’m Dr. Aris Thorne—the Genesis energy surging through your cells came from my stolen research.',
+      'Thank you for coming. We met at the worst possible moment. The Genesis energy in your cells came from my canister, and Vektor wants it back.',
       'Vektor’s director, Victor Voss, is installing jammer relay towers across Midtown—and he just deployed high-altitude Aerial Scout Drones alongside Holo-Snipers.',
       'Grounded punches can’t reach hovering drones! Invest Skill Points in Solar Flare (ranged) or Skybound Flight in your Evolution Web before you storm the plaza.',
     ],

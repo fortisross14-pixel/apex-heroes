@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronLeft, ChevronRight, Compass, Flame, Shield, Sparkles } from 'lucide-react';
 import { HeroProfile } from '../types/game';
+import { STRAINS } from '../data/tomes';
 
 interface StoryIntroModalProps {
   profile: HeroProfile;
@@ -15,13 +16,12 @@ export const StoryIntroModal: React.FC<StoryIntroModalProps> = ({
 }) => {
   const [sceneIdx, setSceneIdx] = useState(0);
 
-  const strainName =
-    profile.strain === 'stratos' ? 'Stratos' : profile.strain === 'solaris' ? 'Solaris' : 'Juggernaut';
+  const strainName = STRAINS.find((x) => x.id === profile.strain)?.name ?? 'Unknown';
   const scenes = [
     {
       eyebrow: 'The Genesis blast',
       heading: 'The parcel was Genesis',
-      body: 'Vektor thugs grabbed for it. The canister burst in your hands and the whole block went white.',
+      body: 'Dr. Thorne opened the door just as the canister cracked. Light. Noise. Then nothing.',
       accent: '#38bdf8',
       icon: Sparkles,
       tag: `Your strain: ${strainName}`,
@@ -29,7 +29,7 @@ export const StoryIntroModal: React.FC<StoryIntroModalProps> = ({
     {
       eyebrow: 'Hours later',
       heading: `${profile.name} wakes up`,
-      body: 'Marcus dragged you back to Old Brick Quarter. Your body hums. You feel strong. Too strong.',
+      body: 'You wake on Marcus\u2019s couch. Something new lives in you. Thorne says it will grow, and that others were hit too.',
       accent: '#f59e0b',
       icon: Flame,
       tag: 'Talk to Marcus at the gold marker',
@@ -37,7 +37,7 @@ export const StoryIntroModal: React.FC<StoryIntroModalProps> = ({
     {
       eyebrow: 'How to grow',
       heading: 'Stop crime, get stronger',
-      body: 'Red beacons are street crimes. Stop them for XP. Story missions show a recommended level.',
+      body: 'Stop street crimes for XP. Points unlock new powers. Story missions open new tomes (max 3).',
       accent: '#10b981',
       icon: Shield,
       tag: 'Grey Lv = easy · Yellow = fair · Orange = hard · Red = deadly',

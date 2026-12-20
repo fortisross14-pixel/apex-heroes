@@ -7,6 +7,7 @@ import { MissionsModal } from './components/MissionsModal';
 import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { PowersModal } from './components/PowersModal';
 import { StoryIntroModal } from './components/StoryIntroModal';
+import { HomeScene } from './components/HomeScene';
 import { TitleOverlay } from './components/TitleOverlay';
 import { TouchControls } from './components/TouchControls';
 import { DISTRICTS } from './data/districts';
@@ -161,7 +162,7 @@ export default function App() {
   const touchModeRef = useRef(touchMode);
   touchModeRef.current = touchMode;
 
-  const [screen, setScreen] = useState<'title' | 'origin' | 'intro' | 'playing'>('title');
+  const [screen, setScreen] = useState<'title' | 'home' | 'origin' | 'intro' | 'playing'>('title');
   const [flash, setFlash] = useState(false);
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
   const [activeNpcId, setActiveNpcId] = useState<string | null>(null);
@@ -409,7 +410,7 @@ export default function App() {
   const handleContinueGame = () => {
     soundEngine.unlock();
     if (!progression.prologueDone) {
-      startPrologue(progression);
+      setScreen('home');
       return;
     }
     setScreen('playing');
@@ -427,7 +428,7 @@ export default function App() {
     } catch {
       // Ignore storage errors
     }
-    startPrologue(fresh);
+    setScreen('home');
   };
 
   const buildAwakenedProgression = (prev: PlayerProgression, choice: OriginChoice): PlayerProgression => {
@@ -551,6 +552,8 @@ export default function App() {
       )}
 
       {/* Genesis awakening: strain, first power, name & look */}
+      {screen === 'home' && <HomeScene onHeadOut={() => startPrologue(progressionRef.current)} />}
+
       {screen === 'origin' && (
         <OriginModal
           initialProfile={progression.heroProfile}
