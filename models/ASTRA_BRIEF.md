@@ -3,7 +3,7 @@
 Low-poly stylized superhero city game, mobile (phone/tablet, WebGL via three.js). Light, bright, comic tone.
 Read only this file. Do batches in order; stop after each batch for review.
 
-**Status:** Batch 1 (hero) ✅ received and running in the game. **Next: Batch 2A (Act 1 cast), then 2B, 3 → 7.** Textures come with each batch (see Textures).
+**Status:** Batch 1 (hero) ✅ and Batch 2 (enemies and bosses) ✅ received. **Next: Batch 3 (people), then 4 → 7.** Textures come with each batch (see Textures).
 
 ## Tools you may use
 - **Blender MCP** (github.com/ahujasid/blender-mcp) to build, rig and export.
