@@ -14,6 +14,7 @@ import { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import manifest from 'virtual:asset-manifest';
 import { LANDMARKS } from './landmarks';
 import { litWindowsMap } from './atmosphere';
+import { normalFromImage } from './visualPass';
 import type { CityWorld } from './cityWorld';
 import type { BuiltPlace } from './interiors';
 
@@ -233,6 +234,31 @@ export class AssetSlots {
           });
         } else if (mat.emissiveMap) {
           mat.emissiveMap = litWindowsMap(tex) ?? mat.emissiveMap;
+        }
+        // relief made from the new picture (replaced below if Astra sends a real normal map)
+        const gen = normalFromImage(tex.image as HTMLImageElement);
+        if (gen) {
+          gen.wrapS = gen.wrapT = THREE.RepeatWrapping;
+          gen.repeat.copy(tex.repeat);
+        }
+        mat.normalMap = gen;
+        // Batch 8: relief and roughness for the facade
+        for (const [suffix, apply] of [
+          ['_normal', (t: THREE.Texture) => (mat.normalMap = t)],
+          ['_orm', (t: THREE.Texture) => {
+            mat.aoMap = mat.roughnessMap = mat.metalnessMap = t;
+            mat.roughness = mat.metalness = 1;
+          }],
+        ] as const) {
+          const extra = `textures/city/${style}_facade${suffix}.png`;
+          if (!have.has(extra)) continue;
+          new THREE.TextureLoader().load(`${BASE}${extra}`, (t) => {
+            t.colorSpace = THREE.NoColorSpace;
+            t.wrapS = t.wrapT = THREE.RepeatWrapping;
+            t.repeat.copy(tex.repeat);
+            apply(t);
+            mat.needsUpdate = true;
+          });
         }
         mat.needsUpdate = true;
       });

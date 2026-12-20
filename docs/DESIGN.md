@@ -193,3 +193,11 @@ Phases 1–4 work with placeholder art; Astra models drop in at phase 5.
 - **Astra's models in game:** hero, all enemies and bosses (Voss changes to his Apex form at phase 3), 10 civilian types (walk, flee, cheer, film fights on phones), the story cast and shop staff.
 - **Asset slots:** the build lists every file under `public/models` and `public/textures`. Any file Astra pushes to `main` at a path from the brief replaces its placeholder on the next deploy, with no code change: vehicles, props (tree, lamp, hydrant, crate, barrier), landmarks with named moving parts, furniture, and facade textures.
 - **Map:** parks, sea, roads with centre lines, building shadows, and each district's name with its level range.
+
+## 6e. Visual pass (built)
+- Sky draws its own drifting clouds (lit by the sun, pink at sunset, dark at night) and a horizon haze band; Astra's `sky_*.jpg` crossfade in when present.
+- Warm sun against a cooler, dimmer sky fill; the sun stays below ~40° so shadows are long; tighter, sharper shadow box around the player.
+- Thicker distance haze, darker nights with dimmer far skyline.
+- Relief (normal maps) generated from every painted and Astra facade/ground texture; Astra's `_normal` / `_orm` replace them.
+- Grime band at the foot of every building plus soft contact shade on the pavement (2 draw calls); Astra's `base_grime.png` replaces it.
+- Textured lawn, soft screen vignette.

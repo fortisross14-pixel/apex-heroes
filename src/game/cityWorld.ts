@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { grassTexture } from './visualPass';
 import type { PersonModel } from './peopleModels';
 import { buildLandmarks, LANDMARKS, type BuiltLandmarks } from './landmarks';
 import { NPCS } from '../data/npcs';
@@ -667,7 +668,7 @@ export function buildCityWorld(textures: CityTextures): CityWorld {
   // =========================================================================
   const parkLawn = new THREE.Mesh(
     new THREE.BoxGeometry(82, 0.18, 52),
-    new THREE.MeshStandardMaterial({ color: '#4ade80', roughness: 0.92 }),
+    new THREE.MeshStandardMaterial({ map: grassTexture(20, 13), roughness: 0.95, name: 'park_grass' }),
   );
   parkLawn.position.set(0, 0.02, -59);
   parkLawn.receiveShadow = true;
@@ -978,7 +979,7 @@ export function buildCityWorld(textures: CityTextures): CityWorld {
   const trunkGeo = new THREE.CylinderGeometry(0.24, 0.34, 2.5, 6);
   const trunkMat = new THREE.MeshStandardMaterial({ color: '#78350f', roughness: 0.9 });
   const crownGeo = new THREE.DodecahedronGeometry(1.75, 0);
-  const crownMat = new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.82 });
+  const crownMat = new THREE.MeshStandardMaterial({ color: '#3f9443', roughness: 0.85 });
 
   // keep doorsteps clear: no tree within 8 m of a door you can use
   for (let i = treeSpots.length - 1; i >= 0; i--) {

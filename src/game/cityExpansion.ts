@@ -335,7 +335,7 @@ export function expandCity(ctx: Ctx) {
   }
   const sky = new THREE.Mesh(
     mergeGeometries(skyGeos),
-    new THREE.MeshStandardMaterial({ map: repeatable(textures.glassTowerMap), color: '#a5b4fc', roughness: 0.5, fog: true }),
+    new THREE.MeshStandardMaterial({ map: repeatable(textures.glassTowerMap), color: '#7d8bb8', roughness: 0.6, fog: true, name: 'skyline' }),
   );
   group.add(sky);
 

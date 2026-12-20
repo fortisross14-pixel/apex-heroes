@@ -40,6 +40,7 @@ import { placeAt } from '../data/places';
 import type { MapData } from '../components/PhoneModal';
 import { COSMETIC_CATALOG } from '../data/cosmetics';
 import { uniformColors } from './heroGear';
+import { addBuildingGrounding, addSkylineCards, addSurfaceDetail, applyTextureSlot, loadSkyTextures } from './visualPass';
 import { createCityTextures } from './textures';
 
 interface Projectile {
@@ -431,12 +432,14 @@ export class GameEngine {
       sun.shadow.mapSize.set(2048, 2048);
       sun.shadow.camera.near = 10;
       sun.shadow.camera.far = 230;
-      const d = 92;
+      // tight box around the player: sharper shadows from the same 2048 map
+      const d = 58;
       sun.shadow.camera.left = -d;
       sun.shadow.camera.right = d;
       sun.shadow.camera.top = d;
       sun.shadow.camera.bottom = -d;
-      sun.shadow.bias = -0.0005;
+      sun.shadow.bias = -0.0004;
+      sun.shadow.normalBias = 0.035;
     }
     this.scene.add(sun);
     this.scene.add(sun.target);
@@ -453,6 +456,18 @@ export class GameEngine {
     this.scene.add(this.city.group);
     this.atmo = new Atmosphere(this.scene, this.renderer, { hemi, sun, fill });
     this.atmo.scanCity(this.city.group);
+    // relief on painted surfaces, dirt and contact shade where buildings meet the street
+    addSurfaceDetail(this.city.group);
+    addBuildingGrounding(this.city.colliders, this.city.group);
+    void applyTextureSlot(this.city.group, textures.asphaltMap, 'textures/ground/road');
+    void applyTextureSlot(this.city.group, textures.plazaTileMap, 'textures/ground/plaza');
+    void applyTextureSlot(this.city.group, textures.harborWoodMap, 'textures/ground/boardwalk');
+    this.city.group.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+      if (m?.name === 'park_grass' && m.map) void applyTextureSlot(this.city.group, m.map, 'textures/ground/park_grass');
+    });
+    void loadSkyTextures().then((p) => this.atmo.setSkyPictures(p));
+    addSkylineCards(this.scene);
     this.atmo.setClouds(this.city.clouds);
     this.city.updateNpcMarkers(this.progression, null);
     this.places = buildAllPlaces();

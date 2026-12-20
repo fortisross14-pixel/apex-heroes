@@ -736,6 +736,8 @@ export default function App() {
     <div className="relative h-[100dvh] w-[100dvw] overflow-hidden bg-[#6cb8eb]">
       {/* Live 3D New Meridian WebGL Canvas */}
       <div ref={mountRef} className="touch-control h-full w-full" />
+      {/* soft vignette: frames the scene, costs nothing on the GPU */}
+      <div className="pointer-events-none absolute inset-0" style={{ background: "radial-gradient(ellipse at center, rgba(0,0,0,0) 58%, rgba(8,10,20,0.38) 100%)" }} />
 
       {/* Main Title Screen */}
       {screen === 'title' && (
