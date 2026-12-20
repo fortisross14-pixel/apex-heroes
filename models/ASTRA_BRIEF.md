@@ -3,7 +3,7 @@
 Low-poly stylized superhero city game, mobile (phone/tablet, WebGL via three.js). Light, bright, comic tone.
 Read only this file. Do batches in order; stop after each batch for review.
 
-**Status:** Batch 1 (hero) ✅ received and running in the game. **Next: Batch 2, then 3 → 6.** Textures come with each batch (see Textures).
+**Status:** Batch 1 (hero) ✅ received and running in the game. **Next: Batch 2A (Act 1 cast), then 2B, 3 → 7.** Textures come with each batch (see Textures).
 
 ## Tools you may use
 - **Blender MCP** (github.com/ahujasid/blender-mcp) to build, rig and export.
@@ -67,21 +67,25 @@ Power attachments — static meshes, no animation, fitted to `hero_athletic`. Or
 ## Breakable things (physics)
 The game has real physics. For every breakable prop and vehicle also ship `<name>_broken.glb`: the same object pre-cut into 4–8 chunks, each a separate node named `chunk_1…chunk_8`, origin at the chunk's centre. The game throws the chunks around.
 
-## Batch 2 — Enemies and bosses
+## Batch 2A — Act 1 cast (do first: the story rewrite uses these)
 | File | Description | Anims |
 |---|---|---|
-| enemies/thug.glb | Street thug, hoodie, bat | FIGHT |
-| enemies/brawler.glb | Syndicate brawler, shock baton | FIGHT |
+| enemies/thug.glb | Street thug, hoodie, bat (prologue muggers, Old Brick Quarter) | FIGHT |
+| enemies/brawler.glb | Vektor Syndicate brawler, grey-red jacket, shock baton | FIGHT |
 | enemies/enforcer.glb | Armoured, big front shield | FIGHT + `block` |
+| enemies/drone.glb | Hover drone, 1 m | `idle`, `move`, `shoot`, `death` |
+| bosses/sledge.glb | Captain Sledge: huge brute, hydraulic hammer, Act 1 boss | FIGHT + `slam`, `roar` |
+| bosses/voss.glb | Director Victor Voss: sleek, long coat over an energy suit. In Act 1 he beats you in a scripted fight, so he must look untouchable | FIGHT + `cast`, `levitate`, `roar`, `grab`, `throw` |
+
+## Batch 2B — Later enemies and bosses
+| File | Description | Anims |
+|---|---|---|
 | enemies/sniper.glb | Visor, long rifle | FIGHT + `aim` |
 | enemies/medic.glb | Backpack healer | FIGHT + `heal` |
 | enemies/mobster.glb | Suit, tommy-style gun (Velvet Row) | FIGHT |
 | enemies/spark.glb | Rival meta-human, energy cracks | FIGHT + `cast` |
-| enemies/drone.glb | Hover drone, 1 m | `idle`, `move`, `shoot`, `death` |
 | enemies/mech.glb | 3.5 m walker | `idle`, `walk`, `attack`, `stagger`, `death` |
-| bosses/sledge.glb | Huge brute, hydraulic hammer | FIGHT + `slam`, `roar` |
 | bosses/krell.glb | Armoured warden, chains | FIGHT + `chain_pull`, `roar` |
-| bosses/voss.glb | Sleek director, energy suit | FIGHT + `cast`, `levitate`, `roar` |
 | bosses/voss_apex.glb | Voss transformed, 3 m | FIGHT + `cast`, `levitate`, `roar` |
 
 ## Batch 3 — People
@@ -93,20 +97,30 @@ The game has real physics. For every breakable prop and vehicle also ship `<name
 | people/rosa.glb | Dockmaster, hi-vis | CIV |
 | people/thorne.glb | Scientist, lab coat | CIV |
 | people/dev.glb | Rail engineer, hard hat | CIV |
+| people/jules.glb | Courier dispatcher, cap, headset, Swift Couriers orange | CIV |
+| people/silk.glb | Velvet Row informant, sharp purple suit, sunglasses | CIV |
+| people/officer.glb | Police officer (precinct, crime scenes) | CIV |
+| people/clerk.glb | Shop/diner worker, apron, recolourable | CIV |
 
 ## Batch 4 — Vehicles (no skeleton; wheels as separate nodes `wheel_fl/fr/rl/rr`)
 sedan, taxi, van, bus, police_car, syndicate_truck, armoured_truck, sports_car → `vehicles/<name>.glb`. Destroyed variant: `vehicles/<name>_wreck.glb`.
 
 ## Batch 5 — City kits (modular, snap on a 4 m grid, no animation)
-Per district, in `city/<district>/`: `wall`, `wall_window`, `storefront`, `corner`, `roof`, `roof_edge`, `door`, plus one landmark.
-| District | Look | Landmark |
-|---|---|---|
-| brick | Brownstones, fire escapes | Water tower |
-| green | Park pavilions, terraces | Glass dome |
-| harbor | Warehouses, timber | Container crane |
-| rail | Steel sheds, brick depots | Rail bridge |
-| midtown | Glass towers | Spire tower (150 m) |
-| velvet | Neon clubs, casino | Casino sign tower |
+Per district, in `city/<district>/`: `wall`, `wall_window`, `storefront`, `corner`, `roof`, `roof_edge`, `door`, plus one landmark (`landmark.glb`). The landmarks already exist in the game as placeholders: match their size and idea, keep moving parts as separate named nodes.
+| District | Look | Landmark (size) | Moving nodes |
+|---|---|---|---|
+| brick | Brownstones, fire escapes | Clock Tower, brick + green roof (8 × 8 × 47 m) | `hand_hour`, `hand_minute` |
+| green | Park pavilions, terraces | Sky Wheel, Ferris wheel (30 m wheel, 12 cabins) | `wheel`, `cabin_1…12` |
+| harbor | Warehouses, timber | Lighthouse, red/white stripes (6 m wide, 31 m) | `lamp` |
+| rail | Steel sheds, brick depots | Power Plant, hall + 3 chimneys (22 × 26 m, 41 m) | none |
+| midtown | Glass towers | Apex Tower, 3 glass tiers + spire (16 × 16 m, 112 m) | none |
+| velvet | Neon clubs, casino | Velvet Crown Casino with a gold crown on top (24 × 20 m, 32 m) | `crown`; neon on a material named `neon` |
 
 ## Batch 6 — Props (in `props/`)
 lamp, bench, hydrant, kiosk, billboard, scaffolding, crate, barrier, traffic_light, bus_stop, tree, planter, trash_bin, atm. Breakable ones also as `<name>_broken.glb`.
+
+## Batch 7 — Interiors (in `interiors/`, no animation)
+The game has rooms you walk into. Furniture, 1 unit = 1 m, origin at floor centre, front faces +Z, ≤ 400 triangles each, one 512² atlas shared by the whole set.
+bed, sofa, tv (screen on a material named `screen`), counter, table, chair, shelf, plant, desk, rug, fridge, lab_bench, canister (glowing liquid on a material named `glow`), register, booth, locker, cell, laundry_pile, floor_lamp, card_table, slot_machine, bar_counter.
+Sizes the game already uses (w × h × d): bed 2.2 × 0.6 × 3 · sofa 2.6 × 0.9 × 1 · counter 3 × 1 × 0.8 · shelf 2.6 × 1.9 × 0.6 · booth 2.4 × 0.8 × 1.8 · lab_bench 3.2 × 0.95 × 1.1 · cell 3 × 2.6 × 2.6.
+
