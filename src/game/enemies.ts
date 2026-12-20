@@ -66,6 +66,51 @@ export interface EnemyEntity {
   homePos: THREE.Vector3;
   strafeSign: number;
   alive: boolean;
+  /** Power-system statuses */
+  st: EnemyStatus;
+}
+
+export interface EnemyStatus {
+  chill: number;
+  frozen: number;
+  wet: number;
+  lift: number;
+  fear: number;
+  confuse: number;
+  turned: number;
+  turnedMul: number;
+  exposed: number;
+  banish: number;
+  weaken: number;
+  /** Diminishing returns for hard control */
+  ccResist: number;
+  wanderAngle: number;
+  zoneHit: number;
+  iceMesh: THREE.Mesh | null;
+  statusSprite: THREE.Sprite | null;
+  statusKey: string;
+}
+
+export function newEnemyStatus(): EnemyStatus {
+  return {
+    chill: 0,
+    frozen: 0,
+    wet: 0,
+    lift: 0,
+    fear: 0,
+    confuse: 0,
+    turned: 0,
+    turnedMul: 1,
+    exposed: 0,
+    banish: 0,
+    weaken: 0,
+    ccResist: 0,
+    wanderAngle: 0,
+    zoneHit: 0,
+    iceMesh: null,
+    statusSprite: null,
+    statusKey: '',
+  };
 }
 
 let nextEnemyId = 1;
@@ -672,6 +717,7 @@ export function createEnemyEntity(kind: EnemyKind, x: number, z: number): EnemyE
     radius,
     height,
     hitFlashTimer: 0,
+    st: newEnemyStatus(),
     staggerTimer: 0,
     burnTimer: 0,
     burnDps: 0,

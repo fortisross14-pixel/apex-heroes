@@ -1,3 +1,4 @@
+import { compileKit } from '../game/powerSystem';
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, ChevronRight, MessageSquare, Play, Sparkles, X } from 'lucide-react';
 import { DISTRICTS } from '../data/districts';
@@ -57,9 +58,7 @@ export const NpcDialogueModal: React.FC<NpcDialogueModalProps> = ({
     heroChoices && selectedChoiceIdx !== null ? heroChoices[selectedChoiceIdx] : null;
   const showOfferCard = Boolean(contextualQuest && isLastBeat && (!heroChoices || selectedChoiceIdx !== null));
 
-  const hasAntiAirPower =
-    (progression.skillRanks.sol_flare ?? 0) >= 1 ||
-    (progression.skillRanks.str_flight ?? 0) >= 2;
+  const hasAntiAirPower = Object.values(compileKit(progression).actives).some((a) => a.kind === 'bolt' || a.kind === 'command') || compileKit(progression).passives.canFly;
   const showAntiAirWarning = Boolean(
     showOfferCard && contextualQuest?.requiresAntiAirTip && !hasAntiAirPower,
   );

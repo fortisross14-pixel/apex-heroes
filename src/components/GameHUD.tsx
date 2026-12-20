@@ -104,7 +104,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     {
       slot: 'flare' as const,
       key: 'E',
-      label: 'Solar',
+      label: hud.cooldowns.flare.label || '—',
       icon: Flame,
       info: hud.cooldowns.flare,
       accent: 'text-orange-400',
@@ -112,7 +112,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     {
       slot: 'slam' as const,
       key: 'Q',
-      label: 'Slam',
+      label: hud.cooldowns.slam.label || '—',
       icon: Shield,
       info: hud.cooldowns.slam,
       accent: 'text-amber-400',
@@ -120,7 +120,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     {
       slot: 'teleport' as const,
       key: 'C',
-      label: 'Blink',
+      label: hud.cooldowns.teleport.label || '—',
       icon: Sparkles,
       info: hud.cooldowns.teleport,
       accent: 'text-indigo-300',
@@ -128,7 +128,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     {
       slot: 'mending' as const,
       key: 'R',
-      label: 'Mend',
+      label: hud.cooldowns.mending.label || '—',
       icon: HeartPulse,
       info: hud.cooldowns.mending,
       accent: 'text-emerald-400',
@@ -263,8 +263,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 {hud.comboCount}x
               </span>
             )}
-            {hud.phoenixReady && (
-              <span className="text-[9px] font-bold text-orange-400">PHX</span>
+            {hud.shield > 0 && (
+              <span className="font-mono-num text-[9px] font-bold text-sky-300 sm:text-[10px]">🛡{hud.shield}</span>
+            )}
+            {hud.charge > 0 && (
+              <span className="font-mono-num text-[9px] font-bold text-purple-300 sm:text-[10px]">⚡{hud.charge}</span>
+            )}
+            {hud.buffName && (
+              <span className="text-[9px] font-bold text-amber-300 sm:text-[10px]">
+                {hud.buffName} {hud.buffLeft}s
+              </span>
             )}
           </div>
         </div>
@@ -278,7 +286,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               className="flex h-10 items-center gap-1 rounded-lg border border-cyan-400/45 bg-[#090e1a]/92 px-2.5 text-[11px] font-bold text-cyan-200 shadow-lg active:scale-95"
             >
               <Sparkles className="h-3.5 w-3.5 text-cyan-300" />
-              <span>Skills</span>
+              <span>Powers</span>
             </button>
             <button
               type="button"
@@ -689,7 +697,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     <span className="absolute left-1 top-0.5 font-mono-num text-[9px] font-bold text-slate-400">
                       {ab.key}
                     </span>
-                    <Icon className={`h-4 w-4 ${locked ? 'text-slate-600' : ab.accent}`} />
+                    <Icon className={`h-4 w-4 ${locked ? 'text-slate-600' : ab.accent}`} style={!locked && ab.info.color ? { color: ab.info.color } : undefined} />
                     <span className="mt-1 text-[10px] font-semibold">{ab.label}</span>
                     {onCd && (
                       <span className="absolute inset-0 flex items-center justify-center rounded-lg bg-slate-950/75 font-mono-num text-xs font-bold text-white">
@@ -708,7 +716,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 className="flex h-14 flex-col items-center justify-center rounded-lg border border-cyan-400/40 bg-cyan-950/30 px-3 text-cyan-200 hover:bg-cyan-950/60 transition-colors"
               >
                 <Sparkles className="h-4 w-4 text-cyan-300" />
-                <span className="mt-1 text-[10px] font-bold">Skills [K]</span>
+                <span className="mt-1 text-[10px] font-bold">Powers [K]</span>
               </button>
 
               <button

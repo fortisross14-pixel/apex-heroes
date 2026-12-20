@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
-import { HeroBuild, HeroProfile, SkillId } from '../types/game';
-
-type Strain = NonNullable<HeroProfile['strain']>;
+import { HeroBuild, HeroProfile } from '../types/game';
+import { STRAINS, StrainId, TomeId, tomesOfStrain } from '../data/tomes';
 
 export interface OriginChoice {
   profile: HeroProfile;
-  starterPower: SkillId;
+  strain: StrainId;
+  tome: TomeId;
 }
 
 interface OriginModalProps {
@@ -15,44 +15,7 @@ interface OriginModalProps {
   onConfirm: (choice: OriginChoice) => void;
 }
 
-const STRAINS: {
-  id: Strain;
-  title: string;
-  line: string;
-  accent: string;
-  powers: { id: SkillId; name: string; line: string }[];
-}[] = [
-  {
-    id: 'juggernaut',
-    title: 'Juggernaut',
-    line: 'Strength and toughness',
-    accent: '#f59e0b',
-    powers: [
-      { id: 'jug_slam', name: 'Seismic Slam', line: 'Smash the ground, hit everyone around you' },
-      { id: 'jug_strength', name: 'Titan Strength', line: 'Every punch hits much harder' },
-    ],
-  },
-  {
-    id: 'stratos',
-    title: 'Stratos',
-    line: 'Speed and space',
-    accent: '#06b6d4',
-    powers: [
-      { id: 'str_teleport', name: 'Phase Teleport', line: 'Blink forward through danger' },
-      { id: 'str_velocity', name: 'Hyper Velocity', line: 'Run faster, dash farther' },
-    ],
-  },
-  {
-    id: 'solaris',
-    title: 'Solaris',
-    line: 'Fire and healing',
-    accent: '#ef4444',
-    powers: [
-      { id: 'sol_flare', name: 'Solar Flare', line: 'Throw bolts of fire from range' },
-      { id: 'sol_mending', name: 'Primal Mending', line: 'Heal yourself and push enemies back' },
-    ],
-  },
-];
+const firstTome = (s: StrainId) => tomesOfStrain(s).find((t) => t.available)!.id;
 
 const BUILDS: { id: HeroBuild; label: string }[] = [
   { id: 'slim', label: 'Agile' },
@@ -63,29 +26,31 @@ const SKIN_TONES = ['#f3cfb6', '#e6b89c', '#c68b65', '#8d5524', '#5c3818'];
 const HAIR_COLORS = ['#1e293b', '#451a03', '#b45309', '#e2e8f0', '#991b1b'];
 const ACCENT_COLORS = ['#38bdf8', '#f59e0b', '#ef4444', '#10b981', '#a855f7'];
 
-const STEPS = ['Your strain', 'First power', 'Who are you?'];
+const STEPS = ['Your strain', 'Your first tome', 'Who are you?'];
 
 export const OriginModal: React.FC<OriginModalProps> = ({ initialProfile, onPreviewChange, onConfirm }) => {
   const [step, setStep] = useState(0);
-  const [profile, setProfile] = useState<HeroProfile>({ ...initialProfile, strain: initialProfile.strain ?? 'juggernaut' });
-  const [power, setPower] = useState<SkillId>('jug_slam');
+  const [profile, setProfile] = useState<HeroProfile>({ ...initialProfile, strain: 'physical' });
+  const [strainId, setStrainId] = useState<StrainId>('physical');
+  const [power, setPower] = useState<TomeId>(firstTome('physical'));
 
-  const strain = STRAINS.find((s) => s.id === profile.strain) ?? STRAINS[0];
+  const strain = STRAINS.find((s) => s.id === strainId) ?? STRAINS[0];
 
-  const push = (nextProfile: HeroProfile, nextPower: SkillId) => {
+  const push = (nextProfile: HeroProfile, nextStrain: StrainId, nextTome: TomeId) => {
     setProfile(nextProfile);
-    setPower(nextPower);
-    onPreviewChange({ profile: nextProfile, starterPower: nextPower });
+    setStrainId(nextStrain);
+    setPower(nextTome);
+    onPreviewChange({ profile: nextProfile, strain: nextStrain, tome: nextTome });
   };
 
-  const chooseStrain = (id: Strain) => {
+  const chooseStrain = (id: StrainId) => {
     const s = STRAINS.find((x) => x.id === id)!;
-    push({ ...profile, strain: id, starterAccent: s.accent }, s.powers[0].id);
+    push({ ...profile, strain: id, starterAccent: s.color }, id, firstTome(id));
   };
 
   const finish = () => {
     const name = profile.name.trim() || 'Nova';
-    onConfirm({ profile: { ...profile, name }, starterPower: power });
+    onConfirm({ profile: { ...profile, name }, strain: strainId, tome: power });
   };
 
   const swatches = (values: string[], current: string, key: 'skinTone' | 'hairColor' | 'starterAccent') => (
@@ -95,7 +60,7 @@ export const OriginModal: React.FC<OriginModalProps> = ({ initialProfile, onPrev
           key={c}
           type="button"
           aria-label={c}
-          onClick={() => push({ ...profile, [key]: c }, power)}
+          onClick={() => push({ ...profile, [key]: c }, strainId, power)}
           className={`h-10 w-10 rounded-lg border-2 ${current === c ? 'border-white' : 'border-white/20'}`}
           style={{ backgroundColor: c }}
         />
@@ -116,43 +81,59 @@ export const OriginModal: React.FC<OriginModalProps> = ({ initialProfile, onPrev
         <div className="flex-1 space-y-3 overflow-y-auto p-4">
           {step === 0 && (
             <>
-              <p className="text-sm text-slate-300">Your strain grows all the way. Others stop at Tier II.</p>
-              {STRAINS.map((s) => {
-                const active = s.id === profile.strain;
-                return (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => chooseStrain(s.id)}
-                    className={`w-full rounded-xl border-2 p-4 text-left ${active ? 'bg-white/5' : 'border-white/10 bg-slate-900/70'}`}
-                    style={active ? { borderColor: s.accent } : undefined}
-                  >
-                    <div className="font-display text-lg font-bold" style={{ color: s.accent }}>
-                      {s.title}
-                    </div>
-                    <div className="text-sm text-slate-300">{s.line}</div>
-                  </button>
-                );
-              })}
+              <p className="text-sm text-slate-300">The blast changed you. Your strain gives +10% power to its tomes. Later tomes can come from any strain.</p>
+              <div className="grid grid-cols-2 gap-2">
+                {STRAINS.map((s) => {
+                  const active = s.id === strainId;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => chooseStrain(s.id)}
+                      className={`rounded-xl border-2 p-3 text-left ${active ? 'bg-white/5' : 'border-white/10 bg-slate-900/70'}`}
+                      style={active ? { borderColor: s.color } : undefined}
+                    >
+                      <div className="text-2xl">{s.icon}</div>
+                      <div className="font-display text-lg font-bold" style={{ color: s.color }}>
+                        {s.name}
+                      </div>
+                      <div className="text-xs text-slate-300">{s.tagline}</div>
+                    </button>
+                  );
+                })}
+              </div>
             </>
           )}
 
-          {step === 1 &&
-            strain.powers.map((p) => {
-              const active = p.id === power;
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => push(profile, p.id)}
-                  className={`w-full rounded-xl border-2 p-4 text-left ${active ? 'bg-white/5' : 'border-white/10 bg-slate-900/70'}`}
-                  style={active ? { borderColor: strain.accent } : undefined}
-                >
-                  <div className="font-display text-lg font-bold text-white">{p.name}</div>
-                  <div className="text-sm text-slate-300">{p.line}</div>
-                </button>
-              );
-            })}
+          {step === 1 && (
+            <>
+              <p className="text-sm text-slate-300">A tome is a power family. You can learn 3 in total: this one now, two more as the story goes.</p>
+              {tomesOfStrain(strainId)
+                .filter((t) => t.available)
+                .map((t) => {
+                  const active = t.id === power;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => push(profile, strainId, t.id)}
+                      className={`w-full rounded-xl border-2 p-3 text-left ${active ? 'bg-white/5' : 'border-white/10 bg-slate-900/70'}`}
+                      style={active ? { borderColor: t.color } : undefined}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-xl">{t.icon}</span>
+                        <span className="font-display text-lg font-bold text-white">{t.name}</span>
+                        <span className="ml-auto text-[10px] font-semibold uppercase text-slate-400">{t.roles.join(' · ')}</span>
+                      </div>
+                      <div className="text-sm text-slate-300">{t.blurb}</div>
+                      <div className="mt-1 text-xs" style={{ color: t.color }}>
+                        Starts with: {t.foundation?.name} · then {t.branches?.map((b) => b.name).join(', ')}
+                      </div>
+                    </button>
+                  );
+                })}
+            </>
+          )}
 
           {step === 2 && (
             <>
@@ -169,7 +150,7 @@ export const OriginModal: React.FC<OriginModalProps> = ({ initialProfile, onPrev
                   <button
                     key={b.id}
                     type="button"
-                    onClick={() => push({ ...profile, build: b.id }, power)}
+                    onClick={() => push({ ...profile, build: b.id }, strainId, power)}
                     className={`flex-1 rounded-xl border py-3 text-sm font-semibold ${
                       profile.build === b.id ? 'border-amber-400 bg-amber-400/20 text-amber-200' : 'border-white/10 bg-slate-900/70 text-slate-300'
                     }`}

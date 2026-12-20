@@ -5,15 +5,16 @@ import { GameHUD, StoryLeadInfo } from './components/GameHUD';
 import { OriginChoice, OriginModal } from './components/OriginModal';
 import { MissionsModal } from './components/MissionsModal';
 import { NpcDialogueModal } from './components/NpcDialogueModal';
-import { SkillTreeModal } from './components/SkillTreeModal';
+import { PowersModal } from './components/PowersModal';
 import { StoryIntroModal } from './components/StoryIntroModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { TouchControls } from './components/TouchControls';
 import { DISTRICTS } from './data/districts';
 import { getNextMainChapter, PROLOGUE_QUEST } from './data/missions';
-import { applyXp, canUpgrade, SAVE_VERSION, xpForLevel } from './game/progression';
+import { applyXp, SAVE_VERSION, xpForLevel } from './game/progression';
+import { chooseOrigin, discoverTomes, emptyPowers, migrateLegacyPowers, openSlots, reconcile, Result } from './game/powerSystem';
+import { TOMES } from './data/tomes';
 import { NPCS } from './data/npcs';
-import { SKILL_TREE } from './data/skills';
 import { GameEngine } from './game/GameEngine';
 import {
   CommsMessage,
@@ -24,10 +25,10 @@ import {
   HudSnapshot,
   PlayerProgression,
   QuestDefinition,
-  SkillId,
 } from './types/game';
 
-const SAVE_KEY = 'apex_genesis_save_v4';
+const SAVE_KEY = 'apex_genesis_save_v5';
+const LEGACY_SAVE_KEY = 'apex_genesis_save_v4';
 
 function detectInitialTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -50,7 +51,6 @@ const DEFAULT_HERO_PROFILE: HeroProfile = {
 
 function createFreshProgression(profile: HeroProfile = DEFAULT_HERO_PROFILE): PlayerProgression {
   // Scene 0: no powers yet. Genesis Core + starter power arrive after the accident.
-  const starterSkills: Partial<Record<SkillId, number>> = {};
 
   return {
     heroProfile: { ...profile },
@@ -59,7 +59,8 @@ function createFreshProgression(profile: HeroProfile = DEFAULT_HERO_PROFILE): Pl
     xpToNext: xpForLevel(1),
     skillPoints: 0,
     money: 150,
-    skillRanks: starterSkills,
+    skillRanks: {},
+    powers: emptyPowers(),
     ownedCosmetics: ['suit_rookie', 'head_bare', 'back_none', 'aura_cyan'],
     equippedCosmetics: {
       suit: 'suit_rookie',
@@ -80,10 +81,10 @@ function createFreshProgression(profile: HeroProfile = DEFAULT_HERO_PROFILE): Pl
 
 function loadSavedProgression(): { prog: PlayerProgression; hasSave: boolean } {
   try {
-    const raw = localStorage.getItem(SAVE_KEY);
+    const raw = localStorage.getItem(SAVE_KEY) ?? localStorage.getItem(LEGACY_SAVE_KEY);
     if (!raw) return { prog: createFreshProgression(), hasSave: false };
     const parsed = JSON.parse(raw) as Partial<PlayerProgression>;
-    if (parsed.saveVersion !== SAVE_VERSION) return { prog: createFreshProgression(), hasSave: false };
+    if (parsed.saveVersion !== SAVE_VERSION && parsed.saveVersion !== 4) return { prog: createFreshProgression(), hasSave: false };
     const fresh = createFreshProgression(parsed.heroProfile ?? DEFAULT_HERO_PROFILE);
     const merged: PlayerProgression = {
       ...fresh,
@@ -94,8 +95,12 @@ function loadSavedProgression(): { prog: PlayerProgression; hasSave: boolean } {
       ownedCosmetics: parsed.ownedCosmetics ?? fresh.ownedCosmetics,
       completedQuestIds: parsed.completedQuestIds ?? [],
       visitedDistricts: parsed.visitedDistricts ?? ['brick_quarter'],
+      saveVersion: SAVE_VERSION,
     };
-    return { prog: merged, hasSave: true };
+    // v4 saves: map the old strains onto tomes and refund every point
+    const migrated = parsed.saveVersion === 4 ? migrateLegacyPowers(merged, parsed.heroProfile?.strain) : merged;
+    // Always re-validate (enforces the 3-tome cap, prerequisites and loadout)
+    return { prog: reconcile(migrated), hasSave: true };
   } catch {
     return { prog: createFreshProgression(), hasSave: false };
   }
@@ -132,6 +137,12 @@ const INITIAL_HUD: HudSnapshot = {
   gameOver: false,
   crimes: [],
   heroLevel: 1,
+  shield: 0,
+  shieldMax: 0,
+  charge: 0,
+  buffName: null,
+  buffLeft: 0,
+  canFly: false,
 };
 
 type ActiveModal = 'none' | 'skills' | 'shop' | 'missions' | 'npc';
@@ -332,6 +343,27 @@ export default function App() {
     engineRef.current?.setPaused(shouldPause);
   }, [screen, activeModal]);
 
+  // New tome slot milestones: announce once, and Dr. Thorne offers new Genesis samples
+  useEffect(() => {
+    if (!progression.prologueDone) return;
+    const slots = openSlots(progression);
+    if (slots <= (progression.powers.slotsAnnounced ?? 1)) return;
+    const next = discoverTomes(
+      { ...progression, powers: { ...progression.powers, slotsAnnounced: slots } },
+      TOMES.filter((t) => t.available).map((t) => t.id),
+    );
+    setProgression(next);
+    engineRef.current?.syncProgression(next, false);
+    soundEngine.playCommsChirp();
+    pushComms({
+      speaker: 'Dr. Aris Thorne',
+      role: 'Genesis Lab',
+      text: `I stabilised more Genesis samples. Your body can take tome #${slots} now. Open Powers to choose. Choose well: it's permanent.`,
+      accent: '#a855f7',
+    });
+    pushEvent(`Tome slot ${slots} open! Open Powers`, 'skill');
+  }, [progression, pushComms, pushEvent]);
+
   // Street crimes run once the hero has powers
   useEffect(() => {
     engineRef.current?.setCrimesEnabled(screen === 'playing' && progression.prologueDone);
@@ -398,13 +430,11 @@ export default function App() {
     startPrologue(fresh);
   };
 
-  const buildAwakenedProgression = (prev: PlayerProgression, choice: OriginChoice): PlayerProgression => ({
-    ...prev,
-    heroProfile: { ...choice.profile },
-    skillRanks: { genesis_core: 1, [choice.starterPower]: 1 },
-    skillPoints: 1,
-    prologueDone: true,
-  });
+  const buildAwakenedProgression = (prev: PlayerProgression, choice: OriginChoice): PlayerProgression => {
+    const base: PlayerProgression = { ...prev, heroProfile: { ...choice.profile }, skillPoints: 1, prologueDone: true };
+    const res = chooseOrigin(base, choice.strain, choice.tome);
+    return res.ok ? res.prog : base;
+  };
 
   const handleOriginPreview = (choice: OriginChoice) => {
     engineRef.current?.syncProgression(buildAwakenedProgression(progressionRef.current, choice), true);
@@ -436,26 +466,17 @@ export default function App() {
     });
   };
 
-  const handleUpgradeSkill = (skillId: SkillId) => {
-    const node = SKILL_TREE.find((n) => n.id === skillId);
-    if (!node) return;
-    setProgression((prev) => {
-      const curRank = prev.skillRanks[skillId] ?? 0;
-      if (!canUpgrade(node, prev)) return prev;
-
-      const next: PlayerProgression = {
-        ...prev,
-        skillPoints: prev.skillPoints - node.costPerRank,
-        skillRanks: {
-          ...prev.skillRanks,
-          [skillId]: curRank + 1,
-        },
-      };
-      soundEngine.playUnlock();
-      engineRef.current?.syncProgression(next, true);
-      pushEvent(`Evolved ${node.name} (Rank ${curRank + 1})!`, 'skill');
-      return next;
-    });
+  /** Every power change goes through powerSystem: invalid actions change nothing. */
+  const handlePowerAction = (action: (prev: PlayerProgression) => Result) => {
+    const res = action(progressionRef.current);
+    if (!res.ok) {
+      pushEvent(res.error, 'alert');
+      return;
+    }
+    setProgression(res.prog);
+    soundEngine.playUnlock();
+    engineRef.current?.syncProgression(res.prog, true);
+    if (res.message) pushEvent(res.message, 'skill');
   };
 
   const handleBuyOrEquipCosmetic = (item: CosmeticItem) => {
@@ -492,7 +513,8 @@ export default function App() {
   };
 
   const activeNpcDef = activeNpcId ? NPCS.find((n) => n.id === activeNpcId) ?? null : null;
-  const flightUnlocked = (progression.skillRanks.str_flight ?? 0) >= 2;
+  const flightUnlocked = hud.canFly;
+  const powersSafe = !hud.activeQuest && !hud.crimes.some((c) => c.active);
   const storyLead: StoryLeadInfo | null =
     nextMainChapter && nextMainNpc
       ? {
@@ -598,9 +620,10 @@ export default function App() {
 
       {/* Interactive SVG Skill Web Modal */}
       {screen === 'playing' && activeModal === 'skills' && (
-        <SkillTreeModal
+        <PowersModal
           progression={progression}
-          onUpgradeSkill={handleUpgradeSkill}
+          safe={powersSafe}
+          onAction={handlePowerAction}
           onClose={() => {
             setActiveModal('none');
             lockPointerIfDesktop();

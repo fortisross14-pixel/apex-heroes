@@ -22,6 +22,8 @@ import { buildCityWorld, CityWorld, DestructibleProp } from './cityWorld';
 import { createEnemyEntity, EnemyEntity } from './enemies';
 import { crimeRewards, dangerFor, DANGER_COLORS, enemyLevelScale, pickTemplate, CrimeTemplate } from './crimes';
 import { buildHeroRig, HeroRig } from './heroBuilder';
+import { ActiveSpec, Kit, StatusApply } from '../data/tomes';
+import { compileKit, defaultPassives, visualRanks } from './powerSystem';
 import { createCityTextures } from './textures';
 
 interface Projectile {
@@ -32,6 +34,30 @@ interface Projectile {
   splashRadius: number;
   applyBurnDps: number;
   life: number;
+  spec?: ActiveSpec;
+  homingTarget?: EnemyEntity | null;
+  pierceLeft?: number;
+  hitIds?: Set<number>;
+  spin?: boolean;
+}
+
+interface ZoneState {
+  spec: ActiveSpec;
+  x: number;
+  z: number;
+  t: number;
+  tick: number;
+  mesh: THREE.Group;
+  entered: boolean;
+}
+
+interface HitFx {
+  heavy?: boolean;
+  status?: StatusApply;
+  melee?: boolean;
+  magic?: boolean;
+  fire?: boolean;
+  noTag?: boolean;
 }
 
 interface DebrisPiece {
@@ -46,6 +72,7 @@ interface ShockwaveRing {
   maxScale: number;
   life: number;
   maxLife: number;
+  beam?: boolean;
 }
 
 interface WorldDamageTag {
@@ -160,7 +187,6 @@ export class GameEngine {
   private isGrounded = true;
   private hasDoubleJumped = false;
   private isFlying = false;
-  private isMeteorDiving = false;
   private jumpHeldPrev = false;
 
   private hp = 150;
@@ -174,16 +200,38 @@ export class GameEngine {
   private dashTimer = 0;
   private dashDir = new THREE.Vector3();
   private invulnTimer = 0;
-  private phoenixReady = true;
   private gameOver = false;
 
   // Cooldowns
   private meleeCd = 0;
-  private flareCd = 0;
-  private slamCd = 0;
-  private teleportCd = 0;
-  private mendingCd = 0;
   private dashCd = 0;
+
+  // Tome power state
+  private kit: Kit = { actives: {}, passives: defaultPassives() };
+  private abilityCd: Record<string, number> = {};
+  private abilityCharges: Record<string, number> = {};
+  private shieldHp = 0;
+  private shieldMax = 0;
+  private shieldTimer = 0;
+  private shieldSource = '';
+  private shieldMesh: THREE.Mesh | null = null;
+  private buff: { spec: ActiveSpec; t: number } | null = null;
+  private regenRate = 0;
+  private regenTimer = 0;
+  private charge = 0;
+  private reactorTimer = 0;
+  private hasteTimer = 0;
+  private gateAnchor: THREE.Vector3 | null = null;
+  private gateMesh: THREE.Mesh | null = null;
+  private zones: ZoneState[] = [];
+  private auraAccum = 0;
+  private repulseTimer = 0;
+  private diveSpec: ActiveSpec | null = null;
+  private diveStartY = 0;
+  private pendingDive: { spec: ActiveSpec; t: number } | null = null;
+  private chargeState: { spec: ActiveSpec; hit: Set<number> } | null = null;
+  private dashHits = new Set<number>();
+  private hoverTime = 0;
 
   // Combat juice
   private hitStopTimer = 0;
@@ -379,10 +427,6 @@ export class GameEngine {
     this.scheduleNextFrame();
   }
 
-  private getSkillRank(id: SkillId): number {
-    return this.progression.skillRanks[id] ?? 0;
-  }
-
   private scheduleNextFrame() {
     if (this.disposed) return;
     if (this.isSoftwareWebGL) {
@@ -446,6 +490,8 @@ export class GameEngine {
     const prevMaxHp = this.maxHp;
     const prevMaxEnergy = this.maxEnergy;
     this.progression = prog;
+    this.kit = compileKit(prog);
+    if (!this.kit.passives.canFly && this.isFlying) this.isFlying = false;
     this.recalcDerivedStats(false);
     if (this.maxHp > prevMaxHp) {
       this.hp = Math.min(this.maxHp, this.hp + (this.maxHp - prevMaxHp));
@@ -506,9 +552,8 @@ export class GameEngine {
     this.cameraPitch = 0.24;
     this.manualLookCooldown = 0;
     this.isFlying = false;
-    this.isMeteorDiving = false;
     this.gameOver = false;
-    this.phoenixReady = true;
+    this.clearAllPowerEffects();
     this.recalcDerivedStats(true);
     this.clearQuestEntities();
     this.currentQuestDef = null;
@@ -530,7 +575,7 @@ export class GameEngine {
     this.clearAllCrimes();
     this.hp = this.maxHp;
     this.energy = this.maxEnergy;
-    this.phoenixReady = true;
+    this.clearAllPowerEffects();
     this.playerPos.set(-19, 0, 15);
     this.playerVel.set(0, 0, 0);
     this.playerYaw = Math.atan2(3, 7);
@@ -575,7 +620,6 @@ export class GameEngine {
   public startQuest(quest: QuestDefinition, stepIndex = 0) {
     this.clearQuestEntities();
     this.currentQuestDef = quest;
-    this.phoenixReady = true;
     this.loadQuestStep(quest, stepIndex);
   }
 
@@ -599,10 +643,10 @@ export class GameEngine {
     if (this.isPaused || this.gameOver) return;
     soundEngine.unlock();
     if (slot === 'melee') this.performMelee();
-    else if (slot === 'flare') this.performSolarFlare();
-    else if (slot === 'slam') this.performSeismicSlam();
-    else if (slot === 'teleport') this.performPhaseTeleport();
-    else if (slot === 'mending') this.performPrimalMending();
+    else if (slot === 'flare') this.castSlot(0);
+    else if (slot === 'slam') this.castSlot(1);
+    else if (slot === 'teleport') this.castSlot(2);
+    else if (slot === 'mending') this.castSlot(3);
     else if (slot === 'dash') this.performDash();
   }
 
@@ -870,10 +914,9 @@ export class GameEngine {
   // =========================================================================
 
   private recalcDerivedStats(resetVitals: boolean) {
-    const resRank = this.getSkillRank('jug_resilience');
-    const capRank = this.getSkillRank('str_capacitor');
-    this.maxHp = 150 + resRank * 35 + (this.progression.level - 1) * 12;
-    this.maxEnergy = 100 + capRank * 22 + (this.progression.level - 1) * 6;
+    const p = this.kit.passives;
+    this.maxHp = 150 + p.hpBonus + (this.progression.level - 1) * 12;
+    this.maxEnergy = 100 + p.energyBonus + (this.progression.level - 1) * 6;
     if (resetVitals) {
       this.hp = this.maxHp;
       this.energy = this.maxEnergy;
@@ -888,7 +931,7 @@ export class GameEngine {
       this.scene.remove(this.heroRig.root);
     }
     this.heroRig = buildHeroRig(
-      this.progression.skillRanks,
+      visualRanks(this.progression),
       this.progression.equippedCosmetics,
       this.progression.heroProfile,
     );
@@ -986,13 +1029,13 @@ export class GameEngine {
       return;
     }
     if (code === 'KeyE') {
-      this.performSolarFlare();
+      this.castSlot(0);
     } else if (code === 'KeyQ') {
-      this.performSeismicSlam();
+      this.castSlot(1);
     } else if (code === 'KeyC') {
-      this.performPhaseTeleport();
+      this.castSlot(2);
     } else if (code === 'KeyR') {
-      this.performPrimalMending();
+      this.castSlot(3);
     } else if (code === 'ShiftLeft' || code === 'ShiftRight') {
       this.performDash();
     } else if (code === 'KeyF') {
@@ -1025,7 +1068,7 @@ export class GameEngine {
       this.isMouseDownLeft = true;
       this.performMelee();
     } else if (e.button === 2) {
-      this.performSolarFlare();
+      this.castSlot(0);
     }
   }
 
@@ -1036,7 +1079,7 @@ export class GameEngine {
   }
 
   // =========================================================================
-  // META-HUMAN ABILITIES (ALL 18 NODES + 2 SYNERGIES)
+  // TOME POWERS: generic executor for every active in the kit
   // =========================================================================
 
   private getAimDirection(out: THREE.Vector3): THREE.Vector3 {
@@ -1044,10 +1087,1036 @@ export class GameEngine {
     return out.normalize();
   }
 
+  private flatAim(): THREE.Vector3 {
+    return new THREE.Vector3(-Math.sin(this.cameraYaw), 0, -Math.cos(this.cameraYaw));
+  }
+
+  private canHitEnemy(e: EnemyEntity): boolean {
+    return e.alive && e.st.banish <= 0 && e.st.turned <= 0;
+  }
+
+  /** Soft lock-on: best enemy in front of the camera within range. */
+  private findTargets(range: number, count: number, from = this.playerPos): EnemyEntity[] {
+    const aim = this.flatAim();
+    const scored: { e: EnemyEntity; s: number }[] = [];
+    for (const e of this.enemies) {
+      if (!this.canHitEnemy(e)) continue;
+      const dx = e.mesh.position.x - from.x;
+      const dz = e.mesh.position.z - from.z;
+      const d = Math.hypot(dx, dz);
+      if (d > range) continue;
+      const dot = d > 0.01 ? (dx * aim.x + dz * aim.z) / d : 1;
+      if (dot < 0.35 && d > 4) continue;
+      scored.push({ e, s: d * (1.7 - dot) });
+    }
+    scored.sort((a, b) => a.s - b.s);
+    return scored.slice(0, count).map((x) => x.e);
+  }
+
+  private outDmgMul(): number {
+    let m = this.buff?.spec.buff?.dmgMul ?? 1;
+    if (this.reactorTimer > 0) m *= 1.5;
+    return m;
+  }
+
+  private castSlot(slot: number) {
+    if (this.isPaused || this.gameOver) return;
+    const id = this.progression.powers?.loadout?.[slot];
+    if (!id) {
+      this.callbacks.onEvent(this.progression.prologueDone ? 'Empty slot · equip a power in Powers' : 'No powers yet', 'alert');
+      return;
+    }
+    const a = this.kit.actives[id];
+    if (a) this.castActive(a);
+  }
+
+  private castActive(a: ActiveSpec) {
+    const cdLeft = this.abilityCd[a.id] ?? 0;
+    const charges = this.abilityCharges[a.id] ?? a.charges;
+    if (a.charges > 1 ? charges <= 0 : cdLeft > 0) return;
+    const free = this.reactorTimer > 0;
+    const cost = free ? 0 : a.cost;
+    if (this.energy < cost) {
+      this.callbacks.onEvent('Low energy', 'alert');
+      return;
+    }
+    // Invalid casts (no target, blocked destination) cost nothing
+    if (!this.executeActive(a)) return;
+    this.energy -= cost;
+    if (a.charges > 1) {
+      this.abilityCharges[a.id] = charges - 1;
+      if (cdLeft <= 0) this.abilityCd[a.id] = a.cd;
+    } else {
+      this.abilityCd[a.id] = a.cd;
+    }
+  }
+
+  private executeActive(a: ActiveSpec): boolean {
+    switch (a.kind) {
+      case 'bolt':
+        return this.castBolt(a);
+      case 'nova':
+        return this.castNova(a);
+      case 'blink':
+        return this.castBlink(a);
+      case 'heal':
+        return this.castHeal(a);
+      case 'shield':
+        return this.castShield(a);
+      case 'buff':
+        return this.castBuff(a);
+      case 'throw':
+        return this.castThrow(a);
+      case 'command':
+        return this.castCommand(a);
+      case 'zone':
+        return this.castZone(a);
+      case 'dive':
+        return this.castDive(a);
+      case 'charge':
+        return this.castCharge(a);
+      case 'gate':
+        return this.castGate(a);
+    }
+    return false;
+  }
+
+  private invalidCast(text: string): false {
+    this.pushDamageTag(this.playerPos.x, this.playerPos.y + 2.4, this.playerPos.z, text, 'shield');
+    return false;
+  }
+
+  private colorNum(css: string): number {
+    return new THREE.Color(css).getHex();
+  }
+
+  // ---- bolts -------------------------------------------------------------
+
+  private castBolt(a: ActiveSpec): boolean {
+    const targets = this.findTargets(46, Math.max(1, a.count));
+    const origin = new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.45, this.playerPos.z);
+    const baseDir = new THREE.Vector3();
+    if (targets[0]) {
+      baseDir.set(
+        targets[0].mesh.position.x - origin.x,
+        targets[0].mesh.position.y + targets[0].height * 0.55 - origin.y,
+        targets[0].mesh.position.z - origin.z,
+      ).normalize();
+    } else {
+      this.getAimDirection(baseDir);
+    }
+    this.playerYaw = Math.atan2(baseDir.x, baseDir.z);
+    const color = this.colorNum(a.color);
+    soundEngine.playPlasma(a.count > 2 || a.splash > 0);
+    for (let i = 0; i < a.count; i++) {
+      const off = a.count > 1 ? (i - (a.count - 1) / 2) * a.spread : 0;
+      const dir = baseDir.clone().applyAxisAngle(THREE.Object3D.DEFAULT_UP, off);
+      const size = a.splash > 0 ? 0.36 : a.tome === 'frost' ? 0.2 : 0.26;
+      const geo = a.tome === 'frost' ? new THREE.ConeGeometry(size * 0.7, size * 3, 6) : new THREE.IcosahedronGeometry(size, 1);
+      const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color }));
+      if (a.tome === 'frost') mesh.quaternion.setFromUnitVectors(THREE.Object3D.DEFAULT_UP, dir);
+      mesh.position.copy(origin).addScaledVector(dir, 1.0);
+      this.scene.add(mesh);
+      this.projectiles.push({
+        mesh,
+        velocity: dir.multiplyScalar(a.speed),
+        fromPlayer: true,
+        damage: a.dmg * a.potency,
+        splashRadius: a.splash,
+        applyBurnDps: 0,
+        life: a.homing ? 2.6 : 1.8,
+        spec: a,
+        homingTarget: a.homing ? targets[i % Math.max(1, targets.length)] ?? null : null,
+        pierceLeft: a.pierce,
+        hitIds: new Set(),
+      });
+    }
+    return true;
+  }
+
+  // ---- area bursts ---------------------------------------------------------
+
+  private castNova(a: ActiveSpec): boolean {
+    let dmg = a.dmg * a.potency;
+    if (a.special === 'discharge') {
+      if (this.charge < 10) return this.invalidCast('NO CHARGE STORED');
+      dmg = this.charge * 2.5 * a.potency;
+      this.charge = 0;
+    }
+    const aim = this.flatAim();
+    if (a.cone) this.playerYaw = Math.atan2(aim.x, aim.z);
+    const color = this.colorNum(a.color);
+    const cx = this.playerPos.x;
+    const cz = this.playerPos.z;
+    if (a.cone) {
+      const steps = Math.max(1, Math.round(a.radius / 3));
+      for (let s = 1; s <= steps; s++) {
+        const d = (s / steps) * a.radius * 0.8;
+        this.spawnShockwave(cx + aim.x * d, this.playerPos.y + 1, cz + aim.z * d, 1.2 + d * 0.35, color);
+      }
+      this.punchAnimTimer = 0.24;
+    } else {
+      this.spawnShockwave(cx, this.playerPos.y + 0.2, cz, a.radius, color);
+      if (a.radius > 10) this.spawnShockwave(cx, this.playerPos.y + 0.4, cz, a.radius * 0.6, 0xffffff);
+    }
+    if (a.heavy || a.radius > 9) {
+      soundEngine.playShatter(a.radius > 10 ? 1.4 : 1.1);
+      this.shakeIntensity = Math.max(this.shakeIntensity, a.radius > 10 ? 0.5 : 0.28);
+      this.hitStopTimer = 0.03;
+    } else {
+      soundEngine.playDash();
+    }
+    const grounded = this.playerPos.y < 1.75;
+    let hits = 0;
+    for (const e of this.enemies) {
+      if (!this.canHitEnemy(e)) continue;
+      if (e.kind === 'drone' && a.heavy && grounded) continue;
+      const dx = e.mesh.position.x - cx;
+      const dz = e.mesh.position.z - cz;
+      const dist = Math.hypot(dx, dz);
+      if (dist > a.radius + e.radius) continue;
+      if (a.cone && dist > 2.2 && (dx * aim.x + dz * aim.z) / dist < 0.5) continue;
+      const nx = dist > 0.01 ? dx / dist : aim.x;
+      const nz = dist > 0.01 ? dz / dist : aim.z;
+      hits++;
+      this.damageEnemy(e, dmg, a.heavy || dmg > 120, a.heavy, 0, nx * a.knock, nz * a.knock, {
+        heavy: a.heavy,
+        status: a.status,
+        magic: a.tome === 'energy',
+        fire: a.tome === 'fire',
+      });
+    }
+    if (a.heavy || a.tome === 'might') {
+      for (const prop of this.city.props) {
+        if (prop.destroyed) continue;
+        const dx = prop.position.x - cx;
+        const dz = prop.position.z - cz;
+        const dist = Math.hypot(dx, dz);
+        if (dist > a.radius + prop.radius) continue;
+        if (a.cone && dist > 2.2 && (dx * aim.x + dz * aim.z) / dist < 0.5) continue;
+        this.damageProp(prop, dmg * 1.3 * this.kit.passives.propMul);
+      }
+    }
+    if (a.id === 'tidal' || a.id === 'mass_freeze' || a.id === 'nova' || a.id === 'inferno' || a.id === 'lockdown') {
+      this.callbacks.onEvent(`${a.name}${hits ? ` · ${hits} hit` : ''}`, 'skill');
+    }
+    return true;
+  }
+
+  // ---- movement powers -----------------------------------------------------
+
+  private isInsideBuilding(x: number, y: number, z: number): boolean {
+    for (const b of this.city.colliders) {
+      if (x >= b.minX - 0.5 && x <= b.maxX + 0.5 && z >= b.minZ - 0.5 && z <= b.maxZ + 0.5 && y < b.height) return true;
+    }
+    return false;
+  }
+
+  /** Walks along a ray and returns the farthest legal spot (never inside walls or outside the map). */
+  private safeDestination(dir: THREE.Vector3, range: number): THREE.Vector3 {
+    const out = this.playerPos.clone();
+    const steps = Math.max(8, Math.ceil(range / 1.2));
+    for (let s = 1; s <= steps; s++) {
+      const t = (s / steps) * range;
+      const nx = this.playerPos.x + dir.x * t;
+      const ny = Math.max(0, Math.min(48, this.playerPos.y + dir.y * t));
+      const nz = this.playerPos.z + dir.z * t;
+      if (Math.abs(nx) > this.city.worldRadius - 1 || nz < -this.city.worldRadius + 1 || nz > 63) break;
+      if (this.isInsideBuilding(nx, ny, nz)) break;
+      out.set(nx, ny, nz);
+    }
+    return out;
+  }
+
+  private castBlink(a: ActiveSpec): boolean {
+    this.playerYaw = this.cameraYaw + Math.PI;
+    const dir = this.getAimDirection(new THREE.Vector3());
+    if (!this.isFlying) {
+      dir.y = Math.max(0, dir.y * 0.35);
+      dir.normalize();
+    }
+    const dest = this.safeDestination(dir, a.range);
+    if (dest.distanceTo(this.playerPos) < 1.5) return this.invalidCast('BLOCKED');
+    this.spawnShockwave(this.playerPos.x, this.playerPos.y + 1, this.playerPos.z, 3.2, 0x818cf8);
+    this.playerPos.copy(dest);
+    if (this.playerPos.y > 0.2) this.isGrounded = false;
+    this.invulnTimer = Math.max(this.invulnTimer, this.kit.passives.phaseEscape ? 1.5 : 0.45);
+    soundEngine.playTeleport();
+    this.spawnShockwave(dest.x, dest.y + 1, dest.z, 4.2, this.colorNum(a.color));
+    if (this.kit.passives.phaseEscape) this.clearEnemyShotsNear(this.playerPos, 9);
+    if (this.kit.passives.blinkShock) {
+      this.spawnShockwave(dest.x, dest.y + 0.4, dest.z, 6.5, 0x38bdf8);
+      for (const e of this.enemies) {
+        if (!this.canHitEnemy(e)) continue;
+        if (Math.hypot(e.mesh.position.x - dest.x, e.mesh.position.z - dest.z) <= 6.5 + e.radius) {
+          this.damageEnemy(e, 60 * a.potency, false, true, 0, 0, 0, { status: { stun: 1 } });
+        }
+      }
+    }
+    return true;
+  }
+
+  private castGate(a: ActiveSpec): boolean {
+    const p = this.kit.passives;
+    if (!this.gateAnchor) {
+      this.gateAnchor = this.playerPos.clone();
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(1.3, 0.12, 8, 28),
+        new THREE.MeshBasicMaterial({ color: this.colorNum(a.color), transparent: true, opacity: 0.85 }),
+      );
+      ring.position.set(this.playerPos.x, this.playerPos.y + 1.4, this.playerPos.z);
+      this.scene.add(ring);
+      this.gateMesh = ring;
+      soundEngine.playTeleport();
+      this.callbacks.onEvent('Portal placed · tap again to return', 'skill');
+      return true;
+    }
+    if (this.gateAnchor.distanceTo(this.playerPos) > a.range) return this.invalidCast('PORTAL TOO FAR');
+    const from = this.playerPos.clone();
+    this.spawnShockwave(from.x, from.y + 1, from.z, 3.5, this.colorNum(a.color));
+    this.playerPos.copy(this.gateAnchor);
+    this.playerVel.set(0, 0, 0);
+    this.isGrounded = this.playerPos.y < 0.2;
+    soundEngine.playTeleport();
+    if (p.gateHeal) {
+      const heal = Math.round(this.maxHp * 0.15);
+      this.hp = Math.min(this.maxHp, this.hp + heal);
+      this.pushDamageTag(this.playerPos.x, this.playerPos.y + 2.3, this.playerPos.z, `+${heal} HP`, 'heal');
+    }
+    if (p.gateBlast) {
+      for (const c of [from, this.playerPos]) {
+        this.spawnShockwave(c.x, c.y + 0.4, c.z, 6, this.colorNum(a.color));
+        for (const e of this.enemies) {
+          if (this.canHitEnemy(e) && Math.hypot(e.mesh.position.x - c.x, e.mesh.position.z - c.z) <= 6 + e.radius) {
+            this.damageEnemy(e, 70 * a.potency, true, true, 0, 0, 0, { magic: true });
+          }
+        }
+      }
+    }
+    if (p.gateHaste) {
+      this.invulnTimer = Math.max(this.invulnTimer, 1);
+      this.hasteTimer = 4;
+    }
+    if (this.gateMesh) this.scene.remove(this.gateMesh);
+    this.gateMesh = null;
+    this.gateAnchor = null;
+    return true;
+  }
+
+  private castDive(a: ActiveSpec): boolean {
+    if (this.isGrounded && !this.isFlying) {
+      this.playerVel.y = 21;
+      this.isGrounded = false;
+      this.pendingDive = { spec: a, t: 0.5 };
+    } else {
+      this.startDive(a);
+    }
+    soundEngine.playDash();
+    return true;
+  }
+
+  private startDive(a: ActiveSpec) {
+    this.isFlying = false;
+    this.diveSpec = a;
+    this.diveStartY = this.playerPos.y;
+    this.playerVel.y = -40;
+    const t = this.findTargets(18, 1)[0];
+    if (t) {
+      const dx = t.mesh.position.x - this.playerPos.x;
+      const dz = t.mesh.position.z - this.playerPos.z;
+      const d = Math.hypot(dx, dz) || 1;
+      const sp = Math.min(30, d * 2.2);
+      this.playerVel.x = (dx / d) * sp;
+      this.playerVel.z = (dz / d) * sp;
+    }
+  }
+
+  private diveImpact() {
+    const a = this.diveSpec;
+    this.diveSpec = null;
+    if (!a) return;
+    const fall = Math.max(0, this.diveStartY - this.playerPos.y);
+    const spec: ActiveSpec = { ...a, status: { ...a.status } };
+    if (this.kit.passives.meteorSlam) {
+      const slam = this.kit.actives['ground_slam'];
+      const scale = 1 + Math.min(1, fall / 20);
+      spec.radius = Math.max(spec.radius, (slam?.radius ?? 9) * scale);
+      spec.dmg += (slam?.dmg ?? 90);
+      spec.status = { ...spec.status, ...(slam?.status ?? {}) };
+      this.callbacks.onEvent(`METEOR SLAM x${scale.toFixed(1)}`, 'skill');
+      this.spawnShockwave(this.playerPos.x, this.playerPos.y + 0.3, this.playerPos.z, spec.radius * 0.6, 0xa855f7);
+    }
+    spec.cone = false;
+    spec.cost = 0;
+    this.castNova(spec);
+    this.hitStopTimer = 0.05;
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
+  }
+
+  private castCharge(a: ActiveSpec): boolean {
+    const aim = this.flatAim();
+    this.dashDir.copy(aim);
+    this.playerYaw = Math.atan2(aim.x, aim.z);
+    this.chargeState = { spec: a, hit: new Set() };
+    this.dashTimer = a.range / 32;
+    this.invulnTimer = Math.max(this.invulnTimer, this.dashTimer + 0.15);
+    soundEngine.playDash();
+    this.spawnShockwave(this.playerPos.x, this.playerPos.y + 1, this.playerPos.z, 2.4, this.colorNum(a.color));
+    return true;
+  }
+
+  // ---- self powers ----------------------------------------------------------
+
+  private castHeal(a: ActiveSpec): boolean {
+    if (this.hp >= this.maxHp && a.regen <= 0) return this.invalidCast('ALREADY FULL HP');
+    const heal = Math.round(a.heal * a.potency);
+    this.hp = Math.min(this.maxHp, this.hp + heal);
+    if (a.regen > 0) {
+      this.regenRate = a.regen * a.potency;
+      this.regenTimer = a.duration;
+    }
+    soundEngine.playShield();
+    this.spawnShockwave(this.playerPos.x, this.playerPos.y + 0.5, this.playerPos.z, 4.5, this.colorNum(a.color));
+    this.pushDamageTag(this.playerPos.x, this.playerPos.y + 2.3, this.playerPos.z, `+${heal} HP`, 'heal');
+    for (const civ of this.city.civilians) {
+      if (civ.position.distanceTo(this.playerPos) < 14) civ.cheerTimer = 2.4;
+    }
+    return true;
+  }
+
+  private castShield(a: ActiveSpec): boolean {
+    this.shieldMax = Math.round(a.shield * a.potency);
+    this.shieldHp = this.shieldMax;
+    this.shieldTimer = a.duration;
+    this.shieldSource = a.id;
+    if (!this.shieldMesh) {
+      this.shieldMesh = new THREE.Mesh(
+        new THREE.SphereGeometry(1.5, 20, 14),
+        new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.22, depthWrite: false }),
+      );
+      this.scene.add(this.shieldMesh);
+    }
+    (this.shieldMesh.material as THREE.MeshBasicMaterial).color.set(a.color);
+    this.shieldMesh.visible = true;
+    soundEngine.playShield();
+    this.pushDamageTag(this.playerPos.x, this.playerPos.y + 2.4, this.playerPos.z, `SHIELD ${this.shieldMax}`, 'shield');
+    return true;
+  }
+
+  private castBuff(a: ActiveSpec): boolean {
+    // One stance-like form at a time
+    this.buff = { spec: a, t: a.duration };
+    soundEngine.playUnlock();
+    this.spawnShockwave(this.playerPos.x, this.playerPos.y + 0.3, this.playerPos.z, 6, this.colorNum(a.color));
+    this.spawnShockwave(this.playerPos.x, this.playerPos.y + 1.2, this.playerPos.z, 3.5, 0xffffff);
+    this.callbacks.onEvent(`${a.name} · ${a.duration}s`, 'skill');
+    return true;
+  }
+
+  // ---- objects ---------------------------------------------------------------
+
+  private isLiftable(prop: DestructibleProp): boolean {
+    const lc = this.kit.passives.liftClass;
+    if (prop.kind === 'pylon' || prop.kind === 'relay') return false;
+    if (prop.kind === 'crate' || prop.kind === 'lamp' || prop.kind === 'hydrant') return lc >= 1;
+    return lc >= 2; // barriers and cars
+  }
+
+  private castThrow(a: ActiveSpec): boolean {
+    const candidates = this.city.props
+      .filter((p) => !p.destroyed && this.isLiftable(p) && p.position.distanceTo(this.playerPos) <= a.range)
+      .sort((p1, p2) => p1.position.distanceTo(this.playerPos) - p2.position.distanceTo(this.playerPos))
+      .slice(0, Math.max(1, a.count));
+    const throwMul = this.buff?.spec.buff?.throwMul ?? 1;
+    const sources: { pos: THREE.Vector3; color: number; size: number; heavy: boolean }[] = candidates.map((p) => ({
+      pos: new THREE.Vector3(p.position.x, Math.max(1.2, p.height * 0.5), p.position.z),
+      color: p.debrisColor,
+      size: p.kind === 'vehicle' ? 1.3 : p.kind === 'barrier' ? 1 : 0.6,
+      heavy: p.kind === 'vehicle' || p.kind === 'barrier',
+    }));
+    // Might can always rip up a chunk of pavement; telekinesis needs a real object
+    if (sources.length === 0) {
+      if (a.tome !== 'might') return this.invalidCast('NO OBJECT IN REACH');
+      sources.push({ pos: new THREE.Vector3(this.playerPos.x, 1.4, this.playerPos.z), color: 0x64748b, size: 0.7, heavy: false });
+      this.spawnDebrisBurst(this.playerPos.x, 0.2, this.playerPos.z, 6, 0x64748b);
+    }
+    for (const p of candidates) {
+      p.destroyed = true;
+      this.city.group.remove(p.mesh);
+      if (p.kind === 'crate' || p.kind === 'barrier' || p.kind === 'vehicle') this.advanceObjective(p.kind);
+    }
+    const targets = this.findTargets(40, sources.length);
+    soundEngine.playDash();
+    sources.forEach((s, i) => {
+      const target = targets[i % Math.max(1, targets.length)];
+      const dir = new THREE.Vector3();
+      if (target) {
+        dir.set(target.mesh.position.x - s.pos.x, target.mesh.position.y + 1 - s.pos.y, target.mesh.position.z - s.pos.z).normalize();
+      } else {
+        this.getAimDirection(dir);
+      }
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(s.size, s.size * 0.8, s.size * (s.heavy ? 1.8 : 1)),
+        new THREE.MeshStandardMaterial({ color: s.color, roughness: 0.6 }),
+      );
+      mesh.position.copy(s.pos);
+      this.scene.add(mesh);
+      const bonus = s.heavy ? 1.5 : 1;
+      this.projectiles.push({
+        mesh,
+        velocity: dir.multiplyScalar(a.speed),
+        fromPlayer: true,
+        damage: a.dmg * a.potency * bonus * throwMul * (sources.length === 1 && candidates.length === 0 ? 0.6 : 1),
+        splashRadius: a.splash || (s.heavy ? 4 : 0),
+        applyBurnDps: 0,
+        life: 2.2,
+        spec: a,
+        homingTarget: a.homing ? target ?? null : null,
+        pierceLeft: 0,
+        hitIds: new Set(),
+        spin: true,
+      });
+    });
+    this.playerYaw = this.cameraYaw + Math.PI;
+    this.punchAnimTimer = 0.24;
+    return true;
+  }
+
+  // ---- mind / control ---------------------------------------------------------
+
+  private castCommand(a: ActiveSpec): boolean {
+    const primary = this.findTargets(a.range, 1)[0];
+    if (!primary) return this.invalidCast('NO TARGET IN RANGE');
+    let targets: EnemyEntity[] = [primary];
+    if (a.targets > 1) {
+      const extra = this.enemies
+        .filter((e) => e !== primary && this.canHitEnemy(e) && e.mesh.position.distanceTo(primary.mesh.position) <= Math.max(8, a.radius))
+        .sort((x, y) => x.mesh.position.distanceTo(primary.mesh.position) - y.mesh.position.distanceTo(primary.mesh.position));
+      targets = targets.concat(extra.slice(0, a.targets - 1));
+    }
+    const color = this.colorNum(a.color);
+    this.playerYaw = Math.atan2(primary.mesh.position.x - this.playerPos.x, primary.mesh.position.z - this.playerPos.z);
+    soundEngine.playTeleport();
+    for (const e of targets) {
+      this.spawnBeam(e, color);
+      this.spawnShockwave(e.mesh.position.x, e.mesh.position.y + 0.5, e.mesh.position.z, 2.4, color);
+      if (a.special === 'pull' || a.special === 'rift') {
+        const f = this.flatAim();
+        const dest = this.safeDestination(f, 2.8);
+        e.mesh.position.set(dest.x, 0, dest.z);
+        e.velocity.set(0, 0, 0);
+        if (a.special === 'rift') this.spawnShockwave(dest.x, 1, dest.z, 3.5, 0x818cf8);
+        this.applyStatus(e, a.status);
+        continue;
+      }
+      if (a.special === 'surrender') {
+        if (!e.isBoss && e.hp / e.maxHp <= (a.hpBelow ?? 0.45)) {
+          this.killEnemy(e, true);
+          continue;
+        }
+        this.pushDamageTag(e.mesh.position.x, e.mesh.position.y + e.height + 0.4, e.mesh.position.z, e.isBoss ? 'WON\'T LISTEN' : 'NOT WEAK ENOUGH', 'shield');
+        this.applyStatus(e, a.status);
+        continue;
+      }
+      if (a.special === 'possess') {
+        const max = this.kit.passives.possessionMax;
+        const current = this.enemies.filter((x) => x.alive && x.st.turned > 0);
+        while (current.length >= max) {
+          const oldest = current.shift()!;
+          oldest.st.turned = 0;
+        }
+        const dur = (a.status.turned ?? 12) * (max > 1 ? 25 / 12 : 1);
+        e.st.turnedMul = this.kit.passives.possessedMul;
+        this.applyStatus(e, { turned: dur });
+        continue;
+      }
+      this.applyStatus(e, a.status);
+    }
+    return true;
+  }
+
+  private spawnBeam(e: EnemyEntity, color: number) {
+    const from = new THREE.Vector3(this.playerPos.x, this.playerPos.y + 1.5, this.playerPos.z);
+    const to = new THREE.Vector3(e.mesh.position.x, e.mesh.position.y + e.height * 0.6, e.mesh.position.z);
+    const len = from.distanceTo(to);
+    const mesh = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.07, 0.07, len, 6),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85 }),
+    );
+    mesh.position.copy(from).add(to).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(THREE.Object3D.DEFAULT_UP, to.clone().sub(from).normalize());
+    this.scene.add(mesh);
+    this.rings.push({ mesh, maxScale: 1, life: 0.28, maxLife: 0.28, beam: true });
+  }
+
+  // ---- zones -----------------------------------------------------------------
+
+  private castZone(a: ActiveSpec): boolean {
+    if (!a.zone) return false;
+    const aim = this.flatAim();
+    let x = this.playerPos.x;
+    let z = this.playerPos.z;
+    if (a.zone.type === 'wall') {
+      x += aim.x * a.range;
+      z += aim.z * a.range;
+    } else if (a.range > 0) {
+      const t = this.findTargets(a.range, 1)[0];
+      if (t) {
+        x = t.mesh.position.x;
+        z = t.mesh.position.z;
+      } else {
+        const dest = this.safeDestination(aim, Math.min(a.range, 10));
+        x = dest.x;
+        z = dest.z;
+      }
+    }
+    const color = this.colorNum(a.color);
+    const group = new THREE.Group();
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 36),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: a.zone.type === 'heal' ? 0.32 : 0.22, depthWrite: false }),
+    );
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.y = 0.06;
+    group.add(disc);
+    const edge = new THREE.Mesh(
+      new THREE.RingGeometry(0.93, 1, 40),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    edge.rotation.x = -Math.PI / 2;
+    edge.position.y = 0.08;
+    group.add(edge);
+    if (a.zone.type === 'dome' || a.zone.type === 'wall' || a.zone.type === 'prison') {
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: a.zone.type === 'wall' ? 0.5 : 0.18, depthWrite: false, side: THREE.DoubleSide }),
+      );
+      if (a.zone.type === 'wall') dome.scale.set(1, 0.9, 0.3);
+      group.add(dome);
+    }
+    group.scale.set(a.radius, a.radius, a.radius);
+    if (a.zone.type === 'wall') group.rotation.y = Math.atan2(aim.x, aim.z);
+    group.position.set(x, 0, z);
+    this.scene.add(group);
+    this.zones.push({ spec: a, x, z, t: a.duration, tick: 0, mesh: group, entered: false });
+    soundEngine.playShield();
+    this.spawnShockwave(x, 0.3, z, a.radius, color);
+    return true;
+  }
+
+  private updateZones(dt: number) {
+    for (let i = this.zones.length - 1; i >= 0; i--) {
+      const zn = this.zones[i];
+      const a = zn.spec;
+      const zs = a.zone!;
+      zn.t -= dt;
+      if (zs.follow) {
+        const t = this.enemies.filter((e) => this.canHitEnemy(e)).sort((e1, e2) => Math.hypot(e1.mesh.position.x - zn.x, e1.mesh.position.z - zn.z) - Math.hypot(e2.mesh.position.x - zn.x, e2.mesh.position.z - zn.z))[0];
+        if (t) {
+          const dx = t.mesh.position.x - zn.x;
+          const dz = t.mesh.position.z - zn.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 0.5) {
+            zn.x += (dx / d) * Math.min(d, 5 * dt);
+            zn.z += (dz / d) * Math.min(d, 5 * dt);
+          }
+        }
+      }
+      if (zs.type === 'damage' && a.radius > 10 && a.range === 0) {
+        zn.x = this.playerPos.x;
+        zn.z = this.playerPos.z;
+      }
+      zn.mesh.position.set(zn.x, 0, zn.z);
+      zn.mesh.rotation.y += zs.type === 'pull' ? dt * 3 : 0;
+      const pulse = 1 + Math.sin(this.elapsedTime * 6) * 0.02;
+      zn.mesh.scale.set(a.radius * pulse, a.radius, a.radius * pulse);
+
+      const r = a.radius;
+      // continuous effects
+      for (const e of this.enemies) {
+        if (!this.canHitEnemy(e)) continue;
+        const dx = e.mesh.position.x - zn.x;
+        const dz = e.mesh.position.z - zn.z;
+        const d = Math.hypot(dx, dz);
+        if (zs.type === 'wall' && d < r + e.radius) {
+          const nx = d > 0.01 ? dx / d : 1;
+          const nz = d > 0.01 ? dz / d : 0;
+          e.mesh.position.x = zn.x + nx * (r + e.radius);
+          e.mesh.position.z = zn.z + nz * (r + e.radius);
+        }
+        if (zs.type === 'prison' && d > r - 0.6 && d < r + 3 && !e.isBoss) {
+          e.mesh.position.x = zn.x + (dx / d) * (r - 0.6);
+          e.mesh.position.z = zn.z + (dz / d) * (r - 0.6);
+        }
+        if (zs.type === 'pull' && d < r && d > 0.8 && !e.isBoss) {
+          const pull = (zs.status.pull ?? 6) * dt;
+          e.mesh.position.x -= (dx / d) * pull;
+          e.mesh.position.z -= (dz / d) * pull;
+        }
+      }
+      zn.tick += dt;
+      if (zn.tick >= 0.5) {
+        zn.tick = 0;
+        let triggered = false;
+        for (const e of this.enemies) {
+          if (!this.canHitEnemy(e)) continue;
+          const d = Math.hypot(e.mesh.position.x - zn.x, e.mesh.position.z - zn.z);
+          if (d > r + e.radius) continue;
+          if (zs.type === 'heal' || zs.type === 'dome' || zs.type === 'wall') continue;
+          const st: StatusApply = { ...zs.status };
+          if (st.chill && zs.type !== 'trap') st.chill *= 0.5;
+          if (zs.type === 'prison') e.st.chill = Math.max(e.st.chill, 70);
+          if (zs.tickDmg > 0) {
+            this.damageEnemy(e, zs.tickDmg * (zs.type === 'trap' ? 1 : 0.5) * a.potency, false, false, 0, 0, 0, {
+              status: st,
+              fire: a.tome === 'fire',
+              noTag: zs.type !== 'trap',
+            });
+          } else {
+            this.applyStatus(e, st);
+          }
+          if (zs.type === 'trap') triggered = true;
+        }
+        if (triggered) {
+          zn.t = 0;
+          soundEngine.playShatter(1.1);
+          this.spawnShockwave(zn.x, 0.4, zn.z, r + 1, 0x7dd3fc);
+        }
+        if (zs.type === 'heal') {
+          const d = Math.hypot(this.playerPos.x - zn.x, this.playerPos.z - zn.z);
+          if (d <= r) {
+            const heal = Math.round(zs.tickDmg * 0.5 * a.potency);
+            if (this.hp < this.maxHp) {
+              this.hp = Math.min(this.maxHp, this.hp + heal);
+              this.pushDamageTag(this.playerPos.x, this.playerPos.y + 2.2, this.playerPos.z, `+${heal}`, 'heal');
+            }
+            if (zs.energyRegen) this.energy = Math.min(this.maxEnergy, this.energy + zs.energyRegen * 0.5);
+            if (zs.shieldOnEnter && !zn.entered) {
+              zn.entered = true;
+              this.shieldMax = Math.max(this.shieldHp, zs.shieldOnEnter);
+              this.shieldHp = this.shieldMax;
+              this.shieldTimer = 6;
+              this.shieldSource = 'pool';
+              if (this.shieldMesh) this.shieldMesh.visible = true;
+            }
+          }
+        }
+      }
+      if (zn.t <= 0) {
+        this.scene.remove(zn.mesh);
+        this.zones.splice(i, 1);
+      }
+    }
+  }
+
+  private playerInDome(): boolean {
+    return this.zones.some((z) => z.spec.zone?.type === 'dome' && Math.hypot(this.playerPos.x - z.x, this.playerPos.z - z.z) <= z.spec.radius);
+  }
+
+  private clearEnemyShotsNear(pos: THREE.Vector3, r: number) {
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      if (!p.fromPlayer && p.mesh.position.distanceTo(pos) <= r) {
+        this.scene.remove(p.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+  }
+
+  private clearAllPowerEffects() {
+    for (const z of this.zones) this.scene.remove(z.mesh);
+    this.zones = [];
+    this.buff = null;
+    this.shieldHp = 0;
+    this.shieldTimer = 0;
+    if (this.shieldMesh) this.shieldMesh.visible = false;
+    if (this.gateMesh) this.scene.remove(this.gateMesh);
+    this.gateMesh = null;
+    this.gateAnchor = null;
+    this.diveSpec = null;
+    this.pendingDive = null;
+    this.chargeState = null;
+    this.reactorTimer = 0;
+    this.regenTimer = 0;
+  }
+
+  // ---- statuses ----------------------------------------------------------------
+
+  private applyStatus(e: EnemyEntity, s: StatusApply) {
+    if (!e.alive) return;
+    const st = e.st;
+    const p = this.kit.passives;
+    if (s.wet) {
+      if (e.burnTimer > 0) {
+        e.burnTimer = 0;
+        this.steamBurst(e);
+      } else {
+        st.wet = Math.max(st.wet, s.wet);
+      }
+    }
+    if (s.burn) {
+      if (st.wet > 0) {
+        st.wet = 0;
+        this.steamBurst(e);
+      } else {
+        if (st.frozen > 0) {
+          st.frozen = 0;
+          st.chill = 0;
+        }
+        e.burnTimer = Math.max(e.burnTimer, s.burnDur ?? 4);
+        e.burnDps = Math.max(e.burnTimer > 0 ? e.burnDps : 0, s.burn);
+        if (e.burnMesh) e.burnMesh.visible = true;
+      }
+    }
+    if (s.chill) {
+      const c = s.chill * (st.wet > 0 ? 1.6 : 1) * (e.isBoss ? 0.5 : 1);
+      if (e.burnTimer > 0) e.burnTimer = Math.max(0, e.burnTimer - 2);
+      st.chill = Math.min(100, st.chill + c);
+      if (st.chill >= 100 && p.canFreeze && st.frozen <= 0) this.hardCC(e, 'freeze', 2.5);
+    }
+    if (s.stun) this.hardCC(e, 'stun', s.stun);
+    if (s.lift) this.hardCC(e, 'lift', s.lift);
+    if (s.fear) this.hardCC(e, 'fear', s.fear);
+    if (s.confuse) this.hardCC(e, p.turncoat ? 'turned' : 'confuse', s.confuse);
+    if (s.turned) this.hardCC(e, 'turned', s.turned);
+    if (s.banish) this.hardCC(e, 'banish', s.banish);
+    if (s.exposed) st.exposed = Math.max(st.exposed, s.exposed);
+    if (s.weaken) st.weaken = Math.max(st.weaken, s.weaken);
+    if (s.interrupt || ((s.lift || s.stun) && p.disarm)) this.interruptEnemy(e);
+  }
+
+  private interruptEnemy(e: EnemyEntity) {
+    e.attackTimer = Math.max(e.attackTimer, e.attackCooldown * 0.8);
+    if (e.telegraphKind) {
+      e.telegraphKind = null;
+      e.telegraphLabel = null;
+      if (e.telegraphRingMesh) e.telegraphRingMesh.visible = false;
+      if (e.laserMesh) e.laserMesh.visible = false;
+      this.pushDamageTag(e.mesh.position.x, e.mesh.position.y + e.height + 0.5, e.mesh.position.z, 'INTERRUPTED', 'crit');
+    }
+  }
+
+  private steamBurst(e: EnemyEntity) {
+    const big = this.kit.passives.steam;
+    const r = big ? 5 : 3;
+    this.spawnShockwave(e.mesh.position.x, 1, e.mesh.position.z, r, 0xe2e8f0);
+    this.pushDamageTag(e.mesh.position.x, e.mesh.position.y + e.height + 0.4, e.mesh.position.z, 'STEAM', 'burn');
+    for (const o of this.enemies) {
+      if (!this.canHitEnemy(o)) continue;
+      if (Math.hypot(o.mesh.position.x - e.mesh.position.x, o.mesh.position.z - e.mesh.position.z) > r + o.radius) continue;
+      o.staggerTimer = Math.max(o.staggerTimer, big ? 1.5 : 0.6);
+      if (big && o !== e) this.damageEnemy(o, 50, false, false, 0, 0, 0, { noTag: false });
+    }
+    if (big) this.damageEnemy(e, 50, true, false, 0, 0, 0);
+  }
+
+  /** Hard control with diminishing returns. Bosses get a partial effect instead. */
+  private hardCC(e: EnemyEntity, kind: 'freeze' | 'stun' | 'lift' | 'fear' | 'confuse' | 'turned' | 'banish', dur: number) {
+    const st = e.st;
+    if (e.isBoss) {
+      e.staggerTimer = Math.max(e.staggerTimer, Math.min(0.7, dur * 0.25));
+      st.exposed = Math.max(st.exposed, 2.5);
+      if (kind === 'freeze') st.chill = 60;
+      if (st.ccResist < 0.5) this.pushDamageTag(e.mesh.position.x, e.mesh.position.y + e.height + 0.6, e.mesh.position.z, 'STAGGERED', 'crit');
+      st.ccResist = Math.min(3, st.ccResist + 0.5);
+      return;
+    }
+    const d = Math.min(kind === 'turned' ? 30 : 6, kind === 'turned' ? dur : dur / (1 + st.ccResist));
+    if (kind !== 'turned') st.ccResist = Math.min(3, st.ccResist + 0.35);
+    switch (kind) {
+      case 'freeze':
+        st.frozen = d;
+        st.chill = 100;
+        soundEngine.playShield();
+        break;
+      case 'stun':
+        e.staggerTimer = Math.max(e.staggerTimer, d);
+        break;
+      case 'lift':
+        st.lift = Math.max(st.lift, d);
+        break;
+      case 'fear':
+        st.fear = Math.max(st.fear, d);
+        break;
+      case 'confuse':
+        st.confuse = Math.max(st.confuse, d);
+        st.wanderAngle = Math.random() * Math.PI * 2;
+        break;
+      case 'turned':
+        st.turned = Math.max(st.turned, d);
+        if (st.turnedMul < 1.5) st.turnedMul = 1.5;
+        this.callbacks.onEvent(`${e.name} is fighting for you`, 'skill');
+        break;
+      case 'banish':
+        st.banish = d;
+        e.mesh.visible = false;
+        this.spawnShockwave(e.mesh.position.x, 1, e.mesh.position.z, 3, 0x818cf8);
+        break;
+    }
+  }
+
+  /** Runs every frame per enemy. Returns true when the enemy can't act normally. */
+  private tickEnemyStatus(e: EnemyEntity, dt: number): boolean {
+    const st = e.st;
+    st.ccResist = Math.max(0, st.ccResist - dt * 0.15);
+    st.wet = Math.max(0, st.wet - dt);
+    st.exposed = Math.max(0, st.exposed - dt);
+    st.weaken = Math.max(0, st.weaken - dt);
+    if (st.frozen <= 0) st.chill = Math.max(0, st.chill - dt * 9);
+
+    // status label
+    const key =
+      st.banish > 0 ? '' : st.frozen > 0 ? 'FROZEN' : st.turned > 0 ? 'ALLY' : st.lift > 0 ? 'LIFTED' : st.fear > 0 ? 'AFRAID' : st.confuse > 0 ? 'CONFUSED' : st.chill > 25 ? 'CHILLED' : st.wet > 0 ? 'WET' : st.exposed > 0 ? 'EXPOSED' : '';
+    if (key !== st.statusKey) {
+      st.statusKey = key;
+      if (st.statusSprite) {
+        e.mesh.remove(st.statusSprite);
+        st.statusSprite = null;
+      }
+      if (key) {
+        const col = key === 'FROZEN' || key === 'CHILLED' ? '#7dd3fc' : key === 'ALLY' ? '#4ade80' : key === 'WET' ? '#38bdf8' : key === 'EXPOSED' ? '#fbbf24' : '#f0abfc';
+        st.statusSprite = makeLabelSprite(key, col);
+        st.statusSprite.scale.multiplyScalar(0.8);
+        st.statusSprite.position.set(0, e.height + 1.15, 0);
+        e.mesh.add(st.statusSprite);
+      }
+    }
+
+    if (st.banish > 0) {
+      st.banish -= dt;
+      if (st.banish <= 0) {
+        e.mesh.visible = true;
+        e.staggerTimer = Math.max(e.staggerTimer, 1.2);
+        this.spawnShockwave(e.mesh.position.x, 1, e.mesh.position.z, 3, 0x818cf8);
+      }
+      return true;
+    }
+
+    if (st.frozen > 0) {
+      st.frozen -= dt;
+      if (!st.iceMesh) {
+        st.iceMesh = new THREE.Mesh(
+          new THREE.IcosahedronGeometry(1, 0),
+          new THREE.MeshStandardMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.55, roughness: 0.1, metalness: 0.2 }),
+        );
+        st.iceMesh.scale.set(e.radius + 0.5, e.height * 0.62, e.radius + 0.5);
+        st.iceMesh.position.y = e.height * 0.5;
+        e.mesh.add(st.iceMesh);
+      }
+      if (st.frozen <= 0) {
+        st.chill = 40;
+      }
+      if (e.laserMesh) e.laserMesh.visible = false;
+      return true;
+    } else if (st.iceMesh) {
+      e.mesh.remove(st.iceMesh);
+      st.iceMesh = null;
+    }
+
+    if (st.lift > 0) {
+      st.lift -= dt;
+      const targetY = (e.kind === 'drone' ? 3.8 : 0) + 2.6 + Math.sin(this.elapsedTime * 3 + e.id) * 0.25;
+      e.mesh.position.y += (targetY - e.mesh.position.y) * Math.min(1, dt * 5);
+      e.mesh.rotation.z = Math.sin(this.elapsedTime * 2 + e.id) * 0.3;
+      if (st.lift <= 0) {
+        e.mesh.rotation.z = 0;
+        e.velocity.y = -6;
+      }
+      return true;
+    }
+
+    const flee = st.fear > 0;
+    if (flee) st.fear -= dt;
+    const confused = st.confuse > 0;
+    if (confused) st.confuse -= dt;
+    const turned = st.turned > 0;
+    if (turned) {
+      st.turned -= dt;
+      if (st.turned <= 0) {
+        st.turnedMul = 1;
+        this.pushDamageTag(e.mesh.position.x, e.mesh.position.y + e.height + 0.4, e.mesh.position.z, 'BACK TO NORMAL', 'shield');
+      }
+    }
+    if (!flee && !confused && !turned) return false;
+
+    const slow = 1 - Math.min(0.6, (st.chill / 100) * 0.6);
+    if (e.kind !== 'drone' && e.kind !== 'boss_voss') {
+      e.mesh.position.y = Math.max(0, e.mesh.position.y + e.velocity.y * dt);
+      e.velocity.y = e.mesh.position.y > 0 ? e.velocity.y - GRAVITY * dt : 0;
+    }
+    if (flee) {
+      const dx = e.mesh.position.x - this.playerPos.x;
+      const dz = e.mesh.position.z - this.playerPos.z;
+      const d = Math.hypot(dx, dz) || 1;
+      e.mesh.position.x += (dx / d) * e.speed * 1.1 * slow * dt;
+      e.mesh.position.z += (dz / d) * e.speed * 1.1 * slow * dt;
+      e.mesh.rotation.y = Math.atan2(dx, dz);
+      return true;
+    }
+    // Turned (or confused + Compulsion): attack the nearest other enemy
+    if (turned || (confused && this.kit.passives.compulsion)) {
+      const foe = this.enemies
+        .filter((o) => o !== e && this.canHitEnemy(o))
+        .sort((o1, o2) => o1.mesh.position.distanceTo(e.mesh.position) - o2.mesh.position.distanceTo(e.mesh.position))[0];
+      if (foe && foe.mesh.position.distanceTo(e.mesh.position) < 30) {
+        const dx = foe.mesh.position.x - e.mesh.position.x;
+        const dz = foe.mesh.position.z - e.mesh.position.z;
+        const d = Math.hypot(dx, dz) || 1;
+        e.mesh.rotation.y = Math.atan2(dx, dz);
+        const melee = e.kind === 'brawler' || e.kind === 'boss_sledge';
+        const ideal = melee ? 2.4 : 10;
+        if (d > ideal) {
+          e.mesh.position.x += (dx / d) * e.speed * slow * dt;
+          e.mesh.position.z += (dz / d) * e.speed * slow * dt;
+        }
+        e.attackTimer -= dt;
+        if (e.attackTimer <= 0 && d <= Math.max(ideal + 1.5, e.attackRange)) {
+          e.attackTimer = e.attackCooldown;
+          const dmg = e.damage * (turned ? st.turnedMul : 1);
+          if (melee) {
+            if (e.weaponArm) e.weaponArm.rotation.x = -1.2;
+            soundEngine.playPunch(false);
+            this.damageEnemy(foe, dmg, false, false, 0, dx / d, dz / d);
+          } else {
+            const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), new THREE.MeshBasicMaterial({ color: 0x4ade80 }));
+            const oy = e.mesh.position.y + e.height * 0.65;
+            mesh.position.set(e.mesh.position.x, oy, e.mesh.position.z);
+            this.scene.add(mesh);
+            const v = new THREE.Vector3(dx, foe.mesh.position.y + foe.height * 0.5 - oy, dz).normalize().multiplyScalar(30);
+            this.projectiles.push({ mesh, velocity: v, fromPlayer: true, damage: dmg, splashRadius: 0, applyBurnDps: 0, life: 1.6, homingTarget: foe, pierceLeft: 0, hitIds: new Set() });
+          }
+        }
+        return true;
+      }
+      if (turned) {
+        // No one left to fight: follow the hero
+        const dx = this.playerPos.x - e.mesh.position.x;
+        const dz = this.playerPos.z - e.mesh.position.z;
+        const d = Math.hypot(dx, dz) || 1;
+        if (d > 4) {
+          e.mesh.position.x += (dx / d) * e.speed * dt;
+          e.mesh.position.z += (dz / d) * e.speed * dt;
+        }
+        return true;
+      }
+    }
+    // Confused: wander
+    st.wanderAngle += (Math.random() - 0.5) * dt * 4;
+    e.mesh.position.x += Math.sin(st.wanderAngle) * e.speed * 0.5 * slow * dt;
+    e.mesh.position.z += Math.cos(st.wanderAngle) * e.speed * 0.5 * slow * dt;
+    e.mesh.rotation.y = st.wanderAngle + Math.sin(this.elapsedTime * 5) * 0.6;
+    return true;
+  }
+
+  private enemyDmg(e: EnemyEntity): number {
+    return e.damage * (e.st.weaken > 0 ? 0.7 : 1);
+  }
+
+  // ---- melee, dash, flight ---------------------------------------------------------
+
   private toggleFlight() {
-    const flightRank = this.getSkillRank('str_flight');
-    if (flightRank < 2) {
-      this.callbacks.onEvent('Unlock Skybound Flight Rank 2 in Skill Web [K] to fly!', 'alert');
+    if (!this.kit.passives.canFly) {
+      this.callbacks.onEvent(this.kit.passives.doubleJump ? 'Free Flight unlocks at Flight rank III' : 'You can\'t fly (yet)', 'alert');
       return;
     }
     this.isFlying = !this.isFlying;
@@ -1060,10 +2129,9 @@ export class GameEngine {
 
   private performMelee() {
     if (this.meleeCd > 0) return;
-    const strRank = this.getSkillRank('jug_strength');
-    const infernoRank = this.getSkillRank('sol_inferno');
-    const conduitRank = this.getSkillRank('sol_conduit');
-    const colossusRank = this.getSkillRank('jug_colossus');
+    const p = this.kit.passives;
+    const bm = this.buff?.spec.buff;
+    if (bm?.noMelee) return;
 
     this.meleeCd = 0.28;
     this.punchAnimTimer = 0.24;
@@ -1071,111 +2139,112 @@ export class GameEngine {
     this.comboCount = (this.comboCount % 3) + 1;
     this.comboResetTimer = 1.6;
     const isFinisher = this.comboCount === 3;
+    const airborne = !this.isGrounded || this.isFlying;
+
+    // Aerial Pursuit: lunge at a nearby target while airborne
+    if (airborne && p.aerialPursuit) {
+      const t = this.findTargets(10, 1)[0];
+      if (t) {
+        const dx = t.mesh.position.x - this.playerPos.x;
+        const dy = t.mesh.position.y + 1 - this.playerPos.y;
+        const dz = t.mesh.position.z - this.playerPos.z;
+        const d = Math.hypot(dx, dy, dz) || 1;
+        this.playerVel.set((dx / d) * 26, (dy / d) * 26, (dz / d) * 26);
+        this.cameraYaw = Math.atan2(dx, dz) + Math.PI;
+      }
+    }
 
     // Face camera forward
     this.playerYaw = this.cameraYaw + Math.PI;
     const fwdX = Math.sin(this.playerYaw);
     const fwdZ = Math.cos(this.playerYaw);
-
-    // Forward combat lunge
     this.playerVel.x += fwdX * (isFinisher ? 9.5 : 5.2);
     this.playerVel.z += fwdZ * (isFinisher ? 9.5 : 5.2);
 
-    const baseDmg = 24 * (1 + strRank * 0.22) * (isFinisher ? 1.45 : 1.0);
-    const propDmg = baseDmg * (colossusRank > 0 ? 2.0 : 1.25);
-    const burnDps =
-      infernoRank > 0
-        ? (infernoRank === 1 ? 14 : infernoRank === 2 ? 24 : 38) * (1 + conduitRank * 0.18)
-        : 0;
+    const baseDmg = 24 * p.meleeMul * (bm?.meleeMul ?? 1) * (airborne ? p.airMeleeMul : 1) * (isFinisher ? 1.45 : 1.0);
+    const propDmg = baseDmg * 1.25 * p.propMul;
+    const status: StatusApply = { ...p.meleeStatus, ...(bm?.meleeStatus ?? {}) };
+    if (bm?.meleeStatus?.chill) status.chill = (p.meleeStatus.chill ?? 0) + bm.meleeStatus.chill;
+    if (isFinisher) {
+      for (const [k, v] of Object.entries(p.finisherStatus)) {
+        (status as Record<string, number>)[k] = ((status as Record<string, number>)[k] ?? 0) + (v as number);
+      }
+      if (p.finisherStun > 0) status.stun = p.finisherStun;
+    }
+    if (p.neuralDisrupt) {
+      status.interrupt = true;
+      status.weaken = 4;
+    }
 
     soundEngine.playPunch(isFinisher);
 
-    const strikeCenterX = this.playerPos.x + fwdX * 1.9;
-    const strikeCenterZ = this.playerPos.z + fwdZ * 1.9;
-    const strikeRadius = isFinisher ? 3.5 : 2.9;
+    const reach = 1.9 + p.meleeRange * 0.6;
+    const strikeCenterX = this.playerPos.x + fwdX * reach;
+    const strikeCenterZ = this.playerPos.z + fwdZ * reach;
+    const strikeRadius = (isFinisher ? 3.5 : 2.9) + p.meleeRange * 0.5;
 
     const playerCanReachAir = this.isFlying || this.playerPos.y >= 1.75;
     let hitSomething = false;
 
     for (const enemy of this.enemies) {
-      if (!enemy.alive) continue;
+      if (!this.canHitEnemy(enemy)) continue;
       const dx = enemy.mesh.position.x - strikeCenterX;
       const dz = enemy.mesh.position.z - strikeCenterZ;
       const dy = Math.abs(enemy.mesh.position.y - this.playerPos.y);
       const dist = Math.hypot(dx, dz);
 
-      // Strict aerial combat rule: hovering drones require Flight/Airborne reach or ranged Solar Flare
-      if (enemy.kind === 'drone' && !playerCanReachAir) {
+      if (enemy.kind === 'drone' && !playerCanReachAir && enemy.st.lift <= 0) {
         if (dist <= strikeRadius + enemy.radius + 1.2 && this.aerialWarnCooldown <= 0) {
           this.aerialWarnCooldown = 2.6;
-          this.pushDamageTag(
-            enemy.mesh.position.x,
-            enemy.mesh.position.y + 1.2,
-            enemy.mesh.position.z,
-            'TOO HIGH · SOLAR [E] OR FLY [F]',
-            'shield',
-          );
-          this.callbacks.onEvent(
-            'Drones hover above punch reach! Use Solar Flare [E] or fly [F]!',
-            'alert',
-          );
+          this.pushDamageTag(enemy.mesh.position.x, enemy.mesh.position.y + 1.2, enemy.mesh.position.z, 'TOO HIGH · USE A POWER', 'shield');
+          this.callbacks.onEvent('Drones hover out of punch reach: use a ranged power or jump!', 'alert');
         }
         continue;
       }
 
-      if (dist <= strikeRadius + enemy.radius && dy < 3.4) {
+      if (dist <= strikeRadius + enemy.radius && dy < 3.6) {
         hitSomething = true;
-        this.damageEnemy(enemy, baseDmg, isFinisher, false, burnDps, fwdX, fwdZ);
+        // Frost Execution
+        if (p.frostExecute && (enemy.st.chill > 0 || enemy.st.frozen > 0) && enemy.hp / enemy.maxHp < 0.3) {
+          if (!enemy.isBoss) {
+            this.pushDamageTag(enemy.mesh.position.x, enemy.mesh.position.y + enemy.height + 0.5, enemy.mesh.position.z, 'EXECUTED', 'crit');
+            this.spawnDebrisBurst(enemy.mesh.position.x, 1, enemy.mesh.position.z, 12, 0xbae6fd);
+            this.killEnemy(enemy, false);
+            continue;
+          }
+        }
+        const dmg = baseDmg * (p.frostExecute && enemy.isBoss && isFinisher && enemy.st.chill > 0 ? 2 : 1);
+        this.damageEnemy(enemy, dmg, isFinisher, false, 0, fwdX, fwdZ, {
+          heavy: isFinisher,
+          melee: true,
+          status,
+        });
       }
     }
 
     for (const prop of this.city.props) {
       if (prop.destroyed) continue;
-      const dist = Math.hypot(
-        prop.position.x - strikeCenterX,
-        prop.position.z - strikeCenterZ,
-      );
+      const dist = Math.hypot(prop.position.x - strikeCenterX, prop.position.z - strikeCenterZ);
       if (dist <= strikeRadius + prop.radius) {
         hitSomething = true;
         this.damageProp(prop, propDmg);
       }
     }
 
-    // Colossus Overdrive Capstone: 3rd combo punch triggers 6m shockwave!
-    if (isFinisher && colossusRank > 0) {
-      this.spawnShockwave(strikeCenterX, this.playerPos.y + 0.3, strikeCenterZ, 6.2, 0xfbbf24);
-      this.shakeIntensity = Math.max(this.shakeIntensity, 0.35);
+    // Monumental Might: every punch shakes the ground
+    if (bm?.meleeShock) {
+      const r = isFinisher ? 6.5 : 4;
+      this.spawnShockwave(strikeCenterX, this.playerPos.y + 0.3, strikeCenterZ, r, 0xfbbf24);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.3);
       for (const enemy of this.enemies) {
-        if (!enemy.alive) continue;
-        if (enemy.kind === 'drone' && !playerCanReachAir) continue;
-        const dist = Math.hypot(
-          enemy.mesh.position.x - strikeCenterX,
-          enemy.mesh.position.z - strikeCenterZ,
-        );
-        if (dist <= 6.2 + enemy.radius) {
-          this.damageEnemy(enemy, baseDmg * 0.65, true, true, burnDps, 0, 0);
-        }
-      }
-      for (const prop of this.city.props) {
-        if (prop.destroyed) continue;
-        const dist = Math.hypot(
-          prop.position.x - strikeCenterX,
-          prop.position.z - strikeCenterZ,
-        );
-        if (dist <= 6.2 + prop.radius) {
-          this.damageProp(prop, propDmg);
-        }
+        if (!this.canHitEnemy(enemy)) continue;
+        const d = Math.hypot(enemy.mesh.position.x - strikeCenterX, enemy.mesh.position.z - strikeCenterZ);
+        if (d <= r + enemy.radius && d > strikeRadius) this.damageEnemy(enemy, baseDmg * 0.6, true, true, 0, 0, 0, { heavy: true });
       }
     }
 
     if (hitSomething) {
-      this.spawnShockwave(
-        strikeCenterX,
-        this.playerPos.y + 1.2,
-        strikeCenterZ,
-        isFinisher ? 2.8 : 1.7,
-        infernoRank > 0 ? 0xf97316 : this.heroRig.auraColor.getHex(),
-      );
+      this.spawnShockwave(strikeCenterX, this.playerPos.y + 1.2, strikeCenterZ, isFinisher ? 2.8 : 1.7, this.heroRig.auraColor.getHex());
       if (isFinisher) {
         this.hitStopTimer = 0.032;
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.22);
@@ -1183,309 +2252,18 @@ export class GameEngine {
     }
   }
 
-  private performSolarFlare() {
-    const flareRank = this.getSkillRank('sol_flare');
-    if (flareRank <= 0) {
-      this.callbacks.onEvent('Unlock Solar Flare [E] in the Solaris branch [K]!', 'alert');
-      return;
-    }
-    if (this.flareCd > 0) return;
-    const cost = flareRank >= 3 ? 22 : 14;
-    if (this.energy < cost) {
-      this.callbacks.onEvent('Low Meta Energy', 'alert');
-      return;
-    }
-    this.energy -= cost;
-    this.flareCd = flareRank >= 3 ? 0.65 : 0.42;
-
-    const conduitRank = this.getSkillRank('sol_conduit');
-    const infernoRank = this.getSkillRank('sol_inferno');
-    const dmgScale = 1 + conduitRank * 0.18;
-    const baseDmg = (flareRank === 1 ? 36 : flareRank === 2 ? 32 : 76) * dmgScale;
-    const burnDps =
-      infernoRank > 0
-        ? (infernoRank === 1 ? 14 : infernoRank === 2 ? 24 : 38) * dmgScale
-        : 0;
-
-    this.playerYaw = this.cameraYaw + Math.PI;
-    const aim = this.getAimDirection(_tmpVec.set(0, 0, 0));
-    const isHyper = flareRank >= 3;
-    soundEngine.playPlasma(isHyper);
-
-    const offsets = flareRank === 2 ? [-0.12, 0, 0.12] : [0];
-    for (const yawOff of offsets) {
-      const dir = aim.clone();
-      if (yawOff !== 0) {
-        dir.applyAxisAngle(THREE.Object3D.DEFAULT_UP, yawOff);
-      }
-      const color = isHyper ? 0xf97316 : infernoRank > 0 ? 0xf59e0b : this.heroRig.auraColor.getHex();
-      const projMesh = new THREE.Mesh(
-        new THREE.OctahedronGeometry(isHyper ? 0.42 : 0.24, 1),
-        new THREE.MeshBasicMaterial({ color }),
-      );
-      projMesh.position.set(
-        this.playerPos.x + dir.x * 1.1,
-        this.playerPos.y + 1.48 + dir.y * 0.8,
-        this.playerPos.z + dir.z * 1.1,
-      );
-      this.scene.add(projMesh);
-      this.projectiles.push({
-        mesh: projMesh,
-        velocity: dir.multiplyScalar(isHyper ? 42 : 52),
-        fromPlayer: true,
-        damage: baseDmg,
-        splashRadius: isHyper ? 6.2 : 0,
-        applyBurnDps: burnDps,
-        life: 2.0,
-      });
-    }
-  }
-
-  private performSeismicSlam() {
-    const slamRank = this.getSkillRank('jug_slam');
-    if (slamRank <= 0) {
-      this.callbacks.onEvent('Unlock Seismic Slam [Q] in the Juggernaut branch [K]!', 'alert');
-      return;
-    }
-    if (this.slamCd > 0) return;
-    const cost = 24;
-    if (this.energy < cost) {
-      this.callbacks.onEvent('Low Meta Energy', 'alert');
-      return;
-    }
-    this.energy -= cost;
-    this.slamCd = 3.2 - slamRank * 0.35;
-
-    // Cross-Archetype Synergy: Meteor Drop if airborne!
-    const hasMeteorDrop = this.getSkillRank('syn_meteor_drop') > 0;
-    if (hasMeteorDrop && (this.isFlying || !this.isGrounded) && this.playerPos.y > 1.8) {
-      this.isFlying = false;
-      this.isMeteorDiving = true;
-      this.playerVel.y = -38;
-      soundEngine.playDash();
-      this.callbacks.onEvent('METEOR DROP!', 'skill');
-      return;
-    }
-
-    this.detonateSeismicSlam(false);
-  }
-
-  private detonateSeismicSlam(isMeteor: boolean) {
-    const slamRank = Math.max(1, this.getSkillRank('jug_slam'));
-    const strRank = this.getSkillRank('jug_strength');
-    const infernoRank = this.getSkillRank('sol_inferno');
-    const conduitRank = this.getSkillRank('sol_conduit');
-
-    const baseRadius = slamRank === 1 ? 8.5 : slamRank === 2 ? 11.5 : 14.5;
-    const baseDmg = (slamRank === 1 ? 68 : slamRank === 2 ? 100 : 135) * (1 + strRank * 0.14);
-    const radius = isMeteor ? baseRadius * 1.65 : baseRadius;
-    const dmg = isMeteor ? baseDmg * 1.65 : baseDmg;
-    const burnDps =
-      infernoRank > 0
-        ? (infernoRank === 1 ? 14 : infernoRank === 2 ? 24 : 38) * (1 + conduitRank * 0.18)
-        : 0;
-
-    soundEngine.playShatter(isMeteor ? 1.6 : 1.2);
-    soundEngine.playPunch(true);
-    this.hitStopTimer = isMeteor ? 0.05 : 0.035;
-    this.shakeIntensity = Math.max(this.shakeIntensity, isMeteor ? 0.62 : 0.38);
-
-    this.spawnShockwave(
-      this.playerPos.x,
-      this.playerPos.y + 0.18,
-      this.playerPos.z,
-      radius,
-      isMeteor ? 0xa855f7 : 0xf59e0b,
-    );
-    if (isMeteor) {
-      this.spawnShockwave(
-        this.playerPos.x,
-        this.playerPos.y + 0.3,
-        this.playerPos.z,
-        radius * 0.65,
-        0x38bdf8,
-      );
-    }
-
-    for (const enemy of this.enemies) {
-      if (!enemy.alive) continue;
-      // Grounded Seismic Slam cannot hit high-altitude hovering drones (Meteor Drop or airborne slams can!)
-      if (enemy.kind === 'drone' && !isMeteor && this.playerPos.y < 1.75) continue;
-      const dx = enemy.mesh.position.x - this.playerPos.x;
-      const dz = enemy.mesh.position.z - this.playerPos.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist <= radius + enemy.radius) {
-        const nx = dist > 0.01 ? dx / dist : 0;
-        const nz = dist > 0.01 ? dz / dist : 1;
-        this.damageEnemy(enemy, dmg, true, true, burnDps, nx * 1.5, nz * 1.5);
-        if (!enemy.isBoss) {
-          enemy.velocity.y = 9.5;
-        }
-      }
-    }
-
-    for (const prop of this.city.props) {
-      if (prop.destroyed) continue;
-      const dist = Math.hypot(
-        prop.position.x - this.playerPos.x,
-        prop.position.z - this.playerPos.z,
-      );
-      if (dist <= radius + prop.radius) {
-        this.damageProp(prop, dmg * 1.5);
-      }
-    }
-  }
-
-  private performPhaseTeleport() {
-    const tpRank = this.getSkillRank('str_teleport');
-    if (tpRank <= 0) {
-      this.callbacks.onEvent('Unlock Phase Teleport [C] in the Stratos branch [K]!', 'alert');
-      return;
-    }
-    if (this.teleportCd > 0) return;
-    const cost = 18;
-    if (this.energy < cost) {
-      this.callbacks.onEvent('Low Meta Energy', 'alert');
-      return;
-    }
-    this.energy -= cost;
-    this.teleportCd = tpRank === 1 ? 3.0 : tpRank === 2 ? 2.1 : 1.3;
-
-    const range = tpRank === 1 ? 15 : tpRank === 2 ? 24 : 35;
-    this.playerYaw = this.cameraYaw + Math.PI;
-    const dir = this.getAimDirection(_tmpVec.set(0, 0, 0));
-    if (!this.isFlying) {
-      dir.y = Math.max(0, dir.y * 0.35);
-      dir.normalize();
-    }
-
-    // Departure ring
-    this.spawnShockwave(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z, 3.2, 0x818cf8);
-
-    // Step raycast along direction so we never blink inside buildings
-    let targetX = this.playerPos.x;
-    let targetY = this.playerPos.y;
-    let targetZ = this.playerPos.z;
-    const steps = 16;
-    for (let s = 1; s <= steps; s++) {
-      const t = (s / steps) * range;
-      const nx = this.playerPos.x + dir.x * t;
-      const ny = Math.max(0, Math.min(48, this.playerPos.y + dir.y * t));
-      const nz = this.playerPos.z + dir.z * t;
-      if (Math.abs(nx) > this.city.worldRadius || Math.abs(nz) > this.city.worldRadius) break;
-      let hitWall = false;
-      for (const b of this.city.colliders) {
-        if (nx >= b.minX && nx <= b.maxX && nz >= b.minZ && nz <= b.maxZ && ny < b.height) {
-          hitWall = true;
-          break;
-        }
-      }
-      if (hitWall) break;
-      targetX = nx;
-      targetY = ny;
-      targetZ = nz;
-    }
-
-    this.playerPos.set(targetX, targetY, targetZ);
-    this.invulnTimer = Math.max(this.invulnTimer, 0.45);
-    soundEngine.playTeleport();
-    this.spawnShockwave(targetX, targetY + 1.0, targetZ, 4.2, 0x38bdf8);
-
-    // Quantum Aftershock Capstone: resets Dash + temporal stagger shockwave!
-    if (this.getSkillRank('str_quantum') > 0) {
-      this.dashCd = 0;
-      this.spawnShockwave(targetX, targetY + 0.4, targetZ, 6.8, 0x38bdf8);
-      for (const enemy of this.enemies) {
-        if (!enemy.alive) continue;
-        if (enemy.kind === 'drone' && targetY < 1.75) continue;
-        const dist = Math.hypot(enemy.mesh.position.x - targetX, enemy.mesh.position.z - targetZ);
-        if (dist <= 6.8 + enemy.radius) {
-          enemy.staggerTimer = Math.max(enemy.staggerTimer, 1.4);
-          this.damageEnemy(enemy, 32, false, true, 0, 0, 0);
-        }
-      }
-    }
-
-    // Cross-Archetype Synergy: Searing Blink (7m blazing solar detonation!)
-    if (this.getSkillRank('syn_searing_blink') > 0) {
-      const conduitMul = 1 + this.getSkillRank('sol_conduit') * 0.18;
-      this.spawnShockwave(targetX, targetY + 0.35, targetZ, 7.2, 0xf97316);
-      this.shakeIntensity = Math.max(this.shakeIntensity, 0.25);
-      for (const enemy of this.enemies) {
-        if (!enemy.alive) continue;
-        if (enemy.kind === 'drone' && targetY < 1.75) continue;
-        const dist = Math.hypot(enemy.mesh.position.x - targetX, enemy.mesh.position.z - targetZ);
-        if (dist <= 7.2 + enemy.radius) {
-          this.damageEnemy(enemy, 68 * conduitMul, true, true, 28 * conduitMul, 0, 0);
-        }
-      }
-    }
-  }
-
-  private performPrimalMending() {
-    const mendRank = this.getSkillRank('sol_mending');
-    if (mendRank <= 0) {
-      this.callbacks.onEvent('Unlock Primal Mending [R] in the Solaris branch [K]!', 'alert');
-      return;
-    }
-    if (this.mendingCd > 0) return;
-    const cost = 26;
-    if (this.energy < cost) {
-      this.callbacks.onEvent('Low Meta Energy', 'alert');
-      return;
-    }
-    this.energy -= cost;
-    this.mendingCd = 6.5 - mendRank * 0.7;
-
-    const conduitMul = 1 + this.getSkillRank('sol_conduit') * 0.18;
-    const healAmount = Math.round(
-      (mendRank === 1 ? 45 : mendRank === 2 ? 85 : 135) * conduitMul,
-    );
-    this.hp = Math.min(this.maxHp, this.hp + healAmount);
-    this.invulnTimer = Math.max(this.invulnTimer, 0.6);
-
-    soundEngine.playShield();
-    this.spawnShockwave(this.playerPos.x, this.playerPos.y + 0.5, this.playerPos.z, 9.5, 0x10b981);
-    this.pushDamageTag(this.playerPos.x, this.playerPos.y + 2.3, this.playerPos.z, `+${healAmount} HP`, 'heal');
-
-    // Clear incoming enemy projectiles
-    for (let i = this.projectiles.length - 1; i >= 0; i--) {
-      if (!this.projectiles[i].fromPlayer) {
-        this.scene.remove(this.projectiles[i].mesh);
-        this.projectiles.splice(i, 1);
-      }
-    }
-
-    // Repel close enemies
-    for (const enemy of this.enemies) {
-      if (!enemy.alive) continue;
-      const dx = enemy.mesh.position.x - this.playerPos.x;
-      const dz = enemy.mesh.position.z - this.playerPos.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist < 9.5 && dist > 0.01) {
-        enemy.velocity.x += (dx / dist) * 14;
-        enemy.velocity.z += (dz / dist) * 14;
-      }
-    }
-
-    // Civilians nearby cheer in gratitude!
-    for (const civ of this.city.civilians) {
-      if (civ.position.distanceTo(this.playerPos) < 16) {
-        civ.cheerTimer = 3.2;
-      }
-    }
-  }
-
   private performDash() {
-    const velRank = this.getSkillRank('str_velocity');
     if (this.dashCd > 0) return;
-    const relentless = this.getSkillRank('jug_recovery') >= 3;
-    const cost = relentless ? 0 : 12;
+    const p = this.kit.passives;
+    const air = !this.isGrounded || this.isFlying;
+    const freeAir = air && p.airDash;
+    const cost = freeAir ? 0 : 12;
     if (this.energy < cost) return;
     this.energy -= cost;
-    this.dashCd = Math.max(0.75, 1.55 - velRank * 0.14);
-    this.dashTimer = 0.22 + velRank * 0.02;
+    this.dashCd = 1.4 * p.dashCdMul;
+    this.dashTimer = freeAir ? 0.34 : 0.22;
     this.invulnTimer = Math.max(this.invulnTimer, 0.34);
+    this.dashHits = new Set();
 
     const fwd = new THREE.Vector3(-Math.sin(this.cameraYaw), 0, -Math.cos(this.cameraYaw));
     const right = new THREE.Vector3(Math.cos(this.cameraYaw), 0, -Math.sin(this.cameraYaw));
@@ -1500,7 +2278,31 @@ export class GameEngine {
     this.dashDir.normalize();
 
     soundEngine.playDash();
-    this.spawnShockwave(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z, 2.2, 0x06b6d4);
+    this.spawnShockwave(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z, 2.2, p.flameDash ? 0xf97316 : p.flowStep ? 0x0ea5e9 : 0x06b6d4);
+    if (freeAir && p.flySpeedMul > 2) this.spawnShockwave(this.playerPos.x, this.playerPos.y + 1.0, this.playerPos.z, 5, 0xffffff);
+  }
+
+  /** Charge / Flame Dash / Flow Step contact damage while dashing. */
+  private updateDashContacts() {
+    if (this.dashTimer <= 0) return;
+    const p = this.kit.passives;
+    const cs = this.chargeState;
+    if (!cs && !p.flameDash && !p.flowStep) return;
+    for (const e of this.enemies) {
+      if (!this.canHitEnemy(e)) continue;
+      if (Math.hypot(e.mesh.position.x - this.playerPos.x, e.mesh.position.z - this.playerPos.z) > 2.3 + e.radius) continue;
+      if (cs) {
+        if (cs.hit.has(e.id)) continue;
+        cs.hit.add(e.id);
+        this.damageEnemy(e, cs.spec.dmg * cs.spec.potency, true, true, 0, this.dashDir.x * cs.spec.knock, this.dashDir.z * cs.spec.knock, { heavy: true });
+        continue;
+      }
+      if (this.dashHits.has(e.id)) continue;
+      this.dashHits.add(e.id);
+      if (p.flameDash) this.damageEnemy(e, 25, false, false, 0, 0, 0, { status: { burn: 20, burnDur: 3 }, fire: true });
+      if (p.flowStep) this.damageEnemy(e, 10, false, false, 0, this.dashDir.x * 2, this.dashDir.z * 2, { status: { wet: 5 } });
+    }
+    if (p.flameDash && Math.random() < 0.5) this.spawnShockwave(this.playerPos.x, 0.2, this.playerPos.z, 1.2, 0xf97316);
   }
 
   // =========================================================================
@@ -1535,9 +2337,39 @@ export class GameEngine {
     burnDps: number,
     knockX: number,
     knockZ: number,
+    fx: HitFx = {},
   ) {
-    if (!enemy.alive) return;
-    amount *= 1 + (this.progression.level - 1) * 0.05;
+    if (!enemy.alive || enemy.st.banish > 0) return;
+    amount *= (1 + (this.progression.level - 1) * 0.05) * this.outDmgMul();
+    const st = enemy.st;
+    const p = this.kit.passives;
+    let label = '';
+    if (st.exposed > 0) amount *= 1.25;
+    if (p.terrorGrip && st.fear > 0) amount *= 1.3;
+    if (st.lift > 0 && fx.heavy) {
+      amount *= 1.5;
+      st.lift = 0;
+      enemy.staggerTimer = Math.max(enemy.staggerTimer, 1);
+      label = 'IMPACT ';
+    }
+    // Freeze + heavy impact = shatter (consumes the freeze)
+    if (st.frozen > 0 && (fx.heavy || (fx.melee && p.shatterAny))) {
+      let mul = p.shatterMul;
+      if (p.shatterPunch && fx.melee) mul = Math.max(mul, 4);
+      amount *= mul;
+      st.frozen = 0;
+      st.chill = 30;
+      label = 'SHATTER ';
+      soundEngine.playShatter(1.5);
+      this.spawnDebrisBurst(enemy.mesh.position.x, 1, enemy.mesh.position.z, 14, 0xbae6fd);
+      if (p.shatterPunch) {
+        this.spawnShockwave(enemy.mesh.position.x, 0.6, enemy.mesh.position.z, 5, 0x7dd3fc);
+        for (const o of this.enemies) {
+          if (o !== enemy && this.canHitEnemy(o) && o.mesh.position.distanceTo(enemy.mesh.position) < 5 + o.radius) this.applyStatus(o, { chill: 50 });
+        }
+      }
+    }
+    const wasBurning = enemy.burnTimer > 0;
 
     // Boss Pylon Shield Check (Warden Krell & Director Voss)
     if (enemy.shieldActive) {
@@ -1605,18 +2437,39 @@ export class GameEngine {
     const finalDmg = Math.max(1, Math.round(amount));
     enemy.hp -= finalDmg;
     enemy.hitFlashTimer = 0.14;
-    if (!enemy.isBoss) {
+    if (!enemy.isBoss && st.frozen <= 0) {
       enemy.velocity.x += knockX * 7.5;
       enemy.velocity.z += knockZ * 7.5;
     }
 
-    this.pushDamageTag(
-      enemy.mesh.position.x,
-      enemy.mesh.position.y + enemy.height + 0.15,
-      enemy.mesh.position.z,
-      `${finalDmg}${isCrit ? '!' : ''}`,
-      isCrit ? 'crit' : 'hit',
-    );
+    if (!fx.noTag || label) {
+      this.pushDamageTag(
+        enemy.mesh.position.x,
+        enemy.mesh.position.y + enemy.height + 0.15,
+        enemy.mesh.position.z,
+        `${label}${finalDmg}${isCrit ? '!' : ''}`,
+        label || isCrit ? 'crit' : fx.fire ? 'burn' : 'hit',
+      );
+    }
+
+    if (fx.status && enemy.hp > 0) this.applyStatus(enemy, fx.status);
+    if (fx.magic && p.capacitor) {
+      this.charge = Math.min(100, this.charge + 6);
+      if (p.reactor && this.charge >= 100 && this.reactorTimer <= 0) {
+        this.charge = 0;
+        this.reactorTimer = 6;
+        soundEngine.playUnlock();
+        this.callbacks.onEvent('REACTOR · free casts + 50% damage', 'skill');
+      }
+    }
+    if (fx.fire && wasBurning && p.combustion && enemy.hp > 0) {
+      this.spawnShockwave(enemy.mesh.position.x, 1, enemy.mesh.position.z, 4, 0xf97316);
+      for (const o of this.enemies) {
+        if (this.canHitEnemy(o) && o.mesh.position.distanceTo(enemy.mesh.position) < 4 + o.radius) {
+          this.damageEnemy(o, 40, true, false, 0, 0, 0, { noTag: o !== enemy });
+        }
+      }
+    }
 
     // Ignite Primal Inferno Burn DoT
     if (burnDps > 0) {
@@ -1630,8 +2483,19 @@ export class GameEngine {
       this.checkBossPhaseTransition(enemy);
     }
 
-    if (enemy.hp <= 0) {
-      enemy.alive = false;
+    if (enemy.hp <= 0) this.killEnemy(enemy, false);
+  }
+
+  private killEnemy(enemy: EnemyEntity, surrendered: boolean) {
+    if (!enemy.alive) return;
+    enemy.alive = false;
+    if (surrendered) {
+      this.pushDamageTag(enemy.mesh.position.x, enemy.mesh.position.y + enemy.height + 0.4, enemy.mesh.position.z, 'SURRENDERED', 'heal');
+      this.spawnShockwave(enemy.mesh.position.x, 0.4, enemy.mesh.position.z, 3, 0x4ade80);
+      soundEngine.playUnlock();
+      this.callbacks.onEvent(`${enemy.name} gave up`, 'skill');
+    }
+    {
       this.spawnDebrisBurst(
         enemy.mesh.position.x,
         enemy.mesh.position.y + enemy.height * 0.5,
@@ -1787,36 +2651,56 @@ export class GameEngine {
     return count;
   }
 
-  private applyDamageToPlayer(rawDamage: number) {
+  private applyDamageToPlayer(rawDamage: number, attacker?: EnemyEntity) {
     if (this.invulnTimer > 0 || this.gameOver) return;
-    const resRank = this.getSkillRank('jug_resilience');
-    const reduction = Math.min(0.42, resRank * 0.06);
-    const dmg = Math.max(2, Math.round(rawDamage * (1 - reduction)));
-    this.hp -= dmg;
+    const p = this.kit.passives;
+    const bm = this.buff?.spec.buff;
+    let dmg = rawDamage * (1 - Math.min(0.6, p.dr)) * (1 - (bm?.dr ?? 0));
+    if (p.evasiveFlight && (!this.isGrounded || this.isFlying)) dmg *= 0.65;
+    if (this.playerInDome()) dmg *= 0.5;
+    if (p.exposedWhilePossessing && this.enemies.some((e) => e.alive && e.st.turned > 0)) dmg *= 1.2;
+    if (this.dashTimer > 0 && p.energyCatch && !attacker) {
+      this.energy = Math.min(this.maxEnergy, this.energy + 8);
+      this.pushDamageTag(this.playerPos.x, this.playerPos.y + 2.2, this.playerPos.z, '+8 ENERGY', 'shield');
+      return;
+    }
+    if (this.shieldHp > 0) {
+      const absorbed = Math.min(this.shieldHp, dmg);
+      this.shieldHp -= absorbed;
+      dmg -= absorbed;
+      if (p.energyCatch && !attacker) this.energy = Math.min(this.maxEnergy, this.energy + 8);
+      if (attacker && attacker.mesh.position.distanceTo(this.playerPos) < 4.5) {
+        if (p.wetOnShieldHit && this.shieldSource === 'water_shield') this.applyStatus(attacker, { wet: 5 });
+        if (p.iceArmorChill > 0 && this.shieldSource === 'ice_armor') this.applyStatus(attacker, { chill: p.iceArmorChill });
+      }
+      if (this.shieldHp <= 0) {
+        this.shieldHp = 0;
+        if (this.shieldMesh) this.shieldMesh.visible = false;
+        soundEngine.playShieldBreak();
+        if (p.shieldBreakNova && this.shieldSource === 'ice_armor') {
+          this.spawnShockwave(this.playerPos.x, this.playerPos.y + 0.4, this.playerPos.z, 6, 0x7dd3fc);
+          for (const e of this.enemies) {
+            if (this.canHitEnemy(e) && e.mesh.position.distanceTo(this.playerPos) < 6 + e.radius) this.applyStatus(e, { chill: 50 });
+          }
+        }
+      }
+      if (dmg <= 0.5) {
+        this.pushDamageTag(this.playerPos.x, this.playerPos.y + 2.2, this.playerPos.z, `ABSORBED ${Math.round(absorbed)}`, 'shield');
+        this.invulnTimer = 0.15;
+        return;
+      }
+    } else if (attacker && p.iceArmorChill > 0 && attacker.mesh.position.distanceTo(this.playerPos) < 4.5 && this.buff?.spec.id === 'glacial_form') {
+      this.applyStatus(attacker, { chill: 20 });
+    }
+    const finalDmg = Math.max(2, Math.round(dmg));
+    this.hp -= finalDmg;
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.24);
     this.invulnTimer = 0.22;
 
     if (this.hp <= 0) {
-      // Solaris Capstone: Phoenix Lattice auto-revive!
-      if (this.getSkillRank('sol_phoenix') > 0 && this.phoenixReady) {
-        this.phoenixReady = false;
-        this.hp = Math.round(this.maxHp * 0.65);
-        this.invulnTimer = 2.4;
-        soundEngine.playUnlock();
-        this.spawnShockwave(this.playerPos.x, this.playerPos.y + 0.4, this.playerPos.z, 13, 0xf97316);
-        this.callbacks.onEvent('PHOENIX LATTICE REBIRTH! (+65% Vitality)', 'skill');
-        this.pushDamageTag(this.playerPos.x, this.playerPos.y + 2.4, this.playerPos.z, 'PHOENIX REBIRTH!', 'heal');
-        for (const e of this.enemies) {
-          if (!e.alive) continue;
-          if (e.mesh.position.distanceTo(this.playerPos) < 13) {
-            this.damageEnemy(e, 95, true, true, 32, 0, 0);
-          }
-        }
-        return;
-      }
-
       this.hp = 0;
       this.gameOver = true;
+      this.clearAllPowerEffects();
       if (document.pointerLockElement === this.renderer.domElement) {
         document.exitPointerLock();
       }
@@ -2066,6 +2950,8 @@ export class GameEngine {
       this.updatePlayerMovement(dt);
       this.updateHeroAnimation(dt);
       this.updateEnemies(dt);
+      this.updateDashContacts();
+      this.updateZones(dt);
       this.updateProjectiles(dt);
       this.updateNearbyNpcAndDistrict();
       this.updateReachObjectives();
@@ -2084,10 +2970,18 @@ export class GameEngine {
 
   private updateCooldownsAndRegen(dt: number) {
     this.meleeCd = Math.max(0, this.meleeCd - dt);
-    this.flareCd = Math.max(0, this.flareCd - dt);
-    this.slamCd = Math.max(0, this.slamCd - dt);
-    this.teleportCd = Math.max(0, this.teleportCd - dt);
-    this.mendingCd = Math.max(0, this.mendingCd - dt);
+    for (const id of Object.keys(this.abilityCd)) {
+      if (this.abilityCd[id] <= 0) continue;
+      this.abilityCd[id] -= dt;
+      if (this.abilityCd[id] <= 0) {
+        const a = this.kit.actives[id];
+        if (a && a.charges > 1) {
+          const c = (this.abilityCharges[id] ?? a.charges) + 1;
+          this.abilityCharges[id] = Math.min(a.charges, c);
+          if (c < a.charges) this.abilityCd[id] = a.cd;
+        }
+      }
+    }
     this.dashCd = Math.max(0, this.dashCd - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.punchAnimTimer = Math.max(0, this.punchAnimTimer - dt);
@@ -2105,30 +2999,86 @@ export class GameEngine {
       this.performMelee();
     }
 
-    // Hulk Recovery passive HP regen + Meta Capacitor energy regen
-    const recRank = this.getSkillRank('jug_recovery');
-    const capRank = this.getSkillRank('str_capacitor');
-    const flightRank = this.getSkillRank('str_flight');
-
-    const hpRegen = recRank === 0 ? 1.2 : recRank === 1 ? 4.5 : recRank === 2 ? 8.5 : 14.5;
+    const p = this.kit.passives;
+    const airborne = !this.isGrounded || this.isFlying;
+    let hpRegen = 1.2 + p.hpRegen;
+    if (this.regenTimer > 0) {
+      this.regenTimer -= dt;
+      hpRegen += this.regenRate;
+    }
+    if (p.skyGuardian && airborne) hpRegen += this.maxHp * 0.03;
     this.hp = Math.min(this.maxHp, this.hp + hpRegen * dt);
 
-    const baseEnergyRegen = (11 + capRank * 3.2) * (recRank >= 3 ? 1.55 : 1.0);
+    const energyRegen = (11 + this.progression.level * 0.2) * p.energyRegenMul * (p.shieldEnergyRegen && this.shieldHp > 0 ? 1.5 : 1);
     if (this.isFlying) {
-      const flightDrain = flightRank >= 3 ? 4.5 : 8.5;
-      this.energy = Math.max(0, this.energy - flightDrain * dt);
-      if (this.energy <= 0.5) {
-        this.isFlying = false;
-      }
+      this.energy = Math.max(0, this.energy - 8.5 * p.flightDrainMul * dt);
+      if (this.energy <= 0.5) this.isFlying = false;
     } else {
-      this.energy = Math.min(this.maxEnergy, this.energy + baseEnergyRegen * dt);
+      this.energy = Math.min(this.maxEnergy, this.energy + energyRegen * dt);
     }
+
+    this.hasteTimer = Math.max(0, this.hasteTimer - dt);
+    this.reactorTimer = Math.max(0, this.reactorTimer - dt);
+    if (this.buff) {
+      this.buff.t -= dt;
+      if (this.buff.t <= 0) {
+        this.callbacks.onEvent(`${this.buff.spec.name} ended`, 'mission');
+        this.buff = null;
+      }
+    }
+    if (this.shieldTimer > 0) {
+      this.shieldTimer -= dt;
+      if (this.shieldTimer <= 0) this.shieldHp = 0;
+    }
+    if (this.shieldMesh) {
+      this.shieldMesh.visible = this.shieldHp > 0;
+      this.shieldMesh.position.set(this.playerPos.x, this.playerPos.y + 1.1, this.playerPos.z);
+    }
+    if (this.pendingDive) {
+      this.pendingDive.t -= dt;
+      if (this.pendingDive.t <= 0) {
+        const spec = this.pendingDive.spec;
+        this.pendingDive = null;
+        this.startDive(spec);
+      }
+    }
+
+    // Fire auras (passive and Living Flame)
+    const bm = this.buff?.spec.buff;
+    const auraDps = Math.max(p.auraDps, bm?.auraDps ?? 0);
+    const auraR = Math.max(p.auraRadius, bm?.auraRadius ?? 0);
+    this.auraAccum += dt;
+    if (auraDps > 0 && this.auraAccum >= 0.5) {
+      this.auraAccum = 0;
+      for (const e of this.enemies) {
+        if (this.canHitEnemy(e) && e.mesh.position.distanceTo(this.playerPos) <= auraR + e.radius) {
+          this.applyStatus(e, { burn: auraDps, burnDur: 1.5 });
+        }
+      }
+    }
+    // Repulsion Field / Sovereign Force
+    this.repulseTimer -= dt;
+    const pushR = bm?.pushField ?? (p.repulse && this.repulseTimer <= 0 ? 3 : 0);
+    if (pushR > 0) {
+      if (!bm?.pushField) this.repulseTimer = 1.5;
+      for (const e of this.enemies) {
+        if (!this.canHitEnemy(e) || e.isBoss) continue;
+        const dx = e.mesh.position.x - this.playerPos.x;
+        const dz = e.mesh.position.z - this.playerPos.z;
+        const d = Math.hypot(dx, dz);
+        if (d < pushR && d > 0.01) {
+          e.velocity.x += (dx / d) * (bm?.pushField ? 30 * dt : 14);
+          e.velocity.z += (dz / d) * (bm?.pushField ? 30 * dt : 14);
+        }
+      }
+    }
+    if (bm?.projShield) this.clearEnemyShotsNear(this.playerPos, 6);
   }
 
   private updatePlayerMovement(dt: number) {
-    const velRank = this.getSkillRank('str_velocity');
-    const flightRank = this.getSkillRank('str_flight');
-    const moveSpeed = (this.isFlying ? 19 + flightRank * 6 : 11.2) * (1 + velRank * 0.11);
+    const pk = this.kit.passives;
+    const speedMul = (this.buff?.spec.buff?.speedMul ?? 1) * (this.hasteTimer > 0 ? 1.4 : 1);
+    const moveSpeed = (this.isFlying ? 22 * pk.flySpeedMul : 11.2) * speedMul;
 
     const fwdX = -Math.sin(this.cameraYaw);
     const fwdZ = -Math.cos(this.cameraYaw);
@@ -2191,7 +3141,8 @@ export class GameEngine {
 
     if (this.dashTimer > 0) {
       this.dashTimer -= dt;
-      const dashSpeed = 30 + velRank * 4.5;
+      const dashSpeed = this.chargeState ? 32 : this.isFlying && pk.flySpeedMul > 2 ? 48 : 30;
+      if (this.dashTimer <= 0) this.chargeState = null;
       this.playerVel.x = this.dashDir.x * dashSpeed;
       this.playerVel.z = this.dashDir.z * dashSpeed;
     } else {
@@ -2209,7 +3160,7 @@ export class GameEngine {
 
     if (this.isFlying) {
       let targetVy = 0;
-      if (spaceHeld) targetVy = 14 + flightRank * 2.5;
+      if (spaceHeld) targetVy = 14 * Math.sqrt(pk.flySpeedMul);
       else if (this.keys.has('ControlLeft') || this.keys.has('KeyX') || this.virtualDescendHeld) {
         targetVy = -14;
       }
@@ -2217,20 +3168,27 @@ export class GameEngine {
     } else {
       if (spaceJustPressed) {
         if (this.isGrounded) {
-          this.playerVel.y = 12.6 + velRank * 0.6;
+          this.playerVel.y = 12.6 * Math.sqrt(pk.jumpMul);
           this.isGrounded = false;
           this.hasDoubleJumped = false;
-        } else if (!this.hasDoubleJumped && flightRank >= 1) {
-          this.playerVel.y = 13.5 + flightRank * 1.2;
+        } else if (!this.hasDoubleJumped && pk.doubleJump) {
+          this.playerVel.y = 13.5 * Math.sqrt(pk.jumpMul);
           this.hasDoubleJumped = true;
           soundEngine.playDash();
           this.spawnShockwave(this.playerPos.x, this.playerPos.y, this.playerPos.z, 2.2, 0x38bdf8);
         }
       }
       // Subtle hover glide at R1+ when holding Space while falling
-      const hoverFall = flightRank >= 1 && spaceHeld && this.playerVel.y < 0;
-      this.playerVel.y -= (hoverFall ? GRAVITY * 0.25 : GRAVITY) * dt;
-      if (hoverFall && this.playerVel.y < -3.2) this.playerVel.y = -3.2;
+      const hoverFall = pk.doubleJump && spaceHeld && this.playerVel.y < 0 && !this.diveSpec;
+      if (pk.hover && hoverFall && this.energy > 1) {
+        // Hover: hold position in the air
+        this.hoverTime += dt;
+        this.energy = Math.max(0, this.energy - 6 * dt);
+        this.playerVel.y += (0 - this.playerVel.y) * Math.min(1, dt * 8);
+      } else {
+        this.playerVel.y -= (hoverFall ? GRAVITY * 0.25 : GRAVITY) * dt;
+        if (hoverFall && this.playerVel.y < -3.2) this.playerVel.y = -3.2;
+      }
     }
 
     // Integrate & resolve building collisions
@@ -2267,10 +3225,22 @@ export class GameEngine {
       const impactSpeed = -this.playerVel.y;
       nextY = roofFloor;
       this.playerVel.y = 0;
-      if (!this.isGrounded && this.isMeteorDiving) {
-        this.isMeteorDiving = false;
-        this.detonateSeismicSlam(true);
+      if (!this.isGrounded && this.diveSpec) {
+        this.diveImpact();
       } else if (!this.isGrounded && impactSpeed > 15) {
+        if (pk.landingShock > 0) {
+          this.spawnShockwave(resolvedX, nextY + 0.1, resolvedZ, 5, 0xf59e0b);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.3);
+          for (const e of this.enemies) {
+            if (this.canHitEnemy(e) && Math.hypot(e.mesh.position.x - resolvedX, e.mesh.position.z - resolvedZ) <= 5 + e.radius) {
+              this.damageEnemy(e, pk.landingShock, true, true, 0, 0, 0, { heavy: true });
+            }
+          }
+        }
+        if (pk.controlledLanding) {
+          this.invulnTimer = Math.max(this.invulnTimer, 1);
+          this.dashCd = 0;
+        }
         // Hero superhero landing shock & nearby civilians cheer!
         this.spawnShockwave(resolvedX, nextY + 0.08, resolvedZ, 3.0, this.heroRig.auraColor.getHex());
         for (const civ of this.city.civilians) {
@@ -2302,7 +3272,7 @@ export class GameEngine {
       rig.leftArm.rotation.x = -0.35;
       rig.rightArm.rotation.x = -0.35;
     } else {
-      rig.bodyGroup.rotation.x = this.isMeteorDiving ? 0.75 : Math.min(0.22, speed * 0.012);
+      rig.bodyGroup.rotation.x = this.diveSpec ? 0.75 : Math.min(0.22, speed * 0.012);
       if (this.isGrounded && speed > 0.6) {
         const stride = Math.sin(this.elapsedTime * 12) * Math.min(0.85, speed * 0.055);
         rig.leftLeg.rotation.x = stride;
@@ -2426,11 +3396,14 @@ export class GameEngine {
       if (e.rotorMesh) e.rotorMesh.rotation.y += dt * 12;
       if (e.wingsMesh) e.wingsMesh.rotation.z = Math.sin(this.elapsedTime * 4) * 0.08;
 
+      if (this.tickEnemyStatus(e, dt)) continue;
+
       if (e.staggerTimer > 0) {
         e.staggerTimer -= dt;
         if (e.laserMesh) e.laserMesh.visible = false;
         continue;
       }
+      const slow = 1 - Math.min(0.6, (e.st.chill / 100) * 0.6);
 
       const dx = this.playerPos.x - e.mesh.position.x;
       const dz = this.playerPos.z - e.mesh.position.z;
@@ -2492,15 +3465,15 @@ export class GameEngine {
               this.playerPos.z - e.telegraphTarget.z,
             );
             if (pDist <= e.telegraphRadius && this.playerPos.y < 3.6) {
-              this.applyDamageToPlayer(e.damage * 1.45);
+              this.applyDamageToPlayer(this.enemyDmg(e) * 1.45, e);
             }
           } else if (e.telegraphKind === 'beam') {
             if (e.laserMesh) e.laserMesh.visible = false;
             soundEngine.playPlasma(true);
             // Fire a 3-bolt super solar volley along aim line
-            this.fireEnemyProjectile(e, 34, e.damage * 1.2, 0xf97316, -0.14);
-            this.fireEnemyProjectile(e, 38, e.damage * 1.35, 0xf97316, 0);
-            this.fireEnemyProjectile(e, 34, e.damage * 1.2, 0xf97316, 0.14);
+            this.fireEnemyProjectile(e, 34, this.enemyDmg(e) * 1.2, 0xf97316, -0.14);
+            this.fireEnemyProjectile(e, 38, this.enemyDmg(e) * 1.35, 0xf97316, 0);
+            this.fireEnemyProjectile(e, 34, this.enemyDmg(e) * 1.2, 0xf97316, 0.14);
           }
           e.telegraphKind = null;
           e.telegraphLabel = null;
@@ -2521,15 +3494,15 @@ export class GameEngine {
             : 13;
 
       if (dist > idealDist) {
-        e.mesh.position.x += dirX * e.speed * dt;
-        e.mesh.position.z += dirZ * e.speed * dt;
+        e.mesh.position.x += dirX * e.speed * slow * dt;
+        e.mesh.position.z += dirZ * e.speed * slow * dt;
       } else if (e.kind === 'sniper' && dist < 14) {
-        e.mesh.position.x -= dirX * e.speed * 0.75 * dt;
-        e.mesh.position.z -= dirZ * e.speed * 0.75 * dt;
+        e.mesh.position.x -= dirX * e.speed * 0.75 * slow * dt;
+        e.mesh.position.z -= dirZ * e.speed * 0.75 * slow * dt;
       } else if (e.kind === 'drone' || e.kind === 'boss_voss') {
         // Strafe orbit
-        e.mesh.position.x += -dirZ * e.strafeSign * e.speed * 0.65 * dt;
-        e.mesh.position.z += dirX * e.strafeSign * e.speed * 0.65 * dt;
+        e.mesh.position.x += -dirZ * e.strafeSign * e.speed * 0.65 * slow * dt;
+        e.mesh.position.z += dirX * e.strafeSign * e.speed * 0.65 * slow * dt;
       }
 
       if (e.leftLeg && e.rightLeg) {
@@ -2539,7 +3512,7 @@ export class GameEngine {
       }
 
       // Attack AI
-      e.attackTimer -= dt;
+      e.attackTimer -= dt * slow;
 
       // Holo-Sniper Red Laser Sight Telegraph (0.85s lock-on before firing)
       if (e.kind === 'sniper' && e.laserMesh) {
@@ -2557,7 +3530,7 @@ export class GameEngine {
           if (e.weaponArm) e.weaponArm.rotation.x = -1.2;
           soundEngine.playPunch(false);
           if (dist <= e.attackRange + 0.8 && this.playerPos.y < 2.6) {
-            this.applyDamageToPlayer(e.damage);
+            this.applyDamageToPlayer(this.enemyDmg(e), e);
           }
         } else if (e.kind === 'boss_sledge') {
           // Telegraphed Red Hydraulic Hammer Slam!
@@ -2579,8 +3552,8 @@ export class GameEngine {
             soundEngine.playTelegraphWarning();
           } else {
             e.attackTimer = e.attackCooldown;
-            this.fireEnemyProjectile(e, 26, e.damage, 0x38bdf8, -0.1);
-            this.fireEnemyProjectile(e, 26, e.damage, 0x38bdf8, 0.1);
+            this.fireEnemyProjectile(e, 26, this.enemyDmg(e), 0x38bdf8, -0.1);
+            this.fireEnemyProjectile(e, 26, this.enemyDmg(e), 0x38bdf8, 0.1);
           }
         } else if (e.kind === 'boss_voss') {
           if (e.phase >= 2 && Math.random() < 0.5) {
@@ -2603,9 +3576,9 @@ export class GameEngine {
           e.attackTimer = e.attackCooldown;
           const speed = e.kind === 'sniper' ? 46 : e.kind === 'mech' ? 28 : 25;
           const color = e.kind === 'sniper' ? 0xef4444 : e.kind === 'enforcer' ? 0x38bdf8 : 0xf97316;
-          this.fireEnemyProjectile(e, speed, e.damage, color, 0);
+          this.fireEnemyProjectile(e, speed, this.enemyDmg(e), color, 0);
           if (e.kind === 'mech') {
-            this.fireEnemyProjectile(e, speed, e.damage * 0.8, color, 0.12);
+            this.fireEnemyProjectile(e, speed, this.enemyDmg(e) * 0.8, color, 0.12);
           }
         }
       } else if (e.weaponArm) {
@@ -2652,73 +3625,128 @@ export class GameEngine {
   }
 
   private updateProjectiles(dt: number) {
+    const p = this.kit.passives;
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
-      const p = this.projectiles[i];
-      p.life -= dt;
-      p.mesh.position.addScaledVector(p.velocity, dt);
+      const pr = this.projectiles[i];
+      pr.life -= dt;
 
-      let hit = p.life <= 0 || p.mesh.position.y <= 0.1;
+      // Homing steering
+      if (pr.fromPlayer && pr.homingTarget !== undefined) {
+        let t = pr.homingTarget;
+        if (!t || !this.canHitEnemy(t)) {
+          t = null;
+          let best = 30;
+          for (const e of this.enemies) {
+            if (!this.canHitEnemy(e) || pr.hitIds?.has(e.id)) continue;
+            const d = e.mesh.position.distanceTo(pr.mesh.position);
+            if (d < best) {
+              best = d;
+              t = e;
+            }
+          }
+          pr.homingTarget = t;
+        }
+        if (t) {
+          const speed = pr.velocity.length();
+          _tmpVec2.set(t.mesh.position.x - pr.mesh.position.x, t.mesh.position.y + t.height * 0.55 - pr.mesh.position.y, t.mesh.position.z - pr.mesh.position.z).normalize().multiplyScalar(speed);
+          pr.velocity.lerp(_tmpVec2, Math.min(1, dt * 6)).setLength(speed);
+        }
+      }
 
-      if (!hit && p.fromPlayer) {
+      // Enemy shots: telekinetic catch, domes, walls
+      if (!pr.fromPlayer) {
+        const dPlayer = pr.mesh.position.distanceTo(this.playerPos);
+        if (p.forceCatch && dPlayer < 3.2 && !pr.hitIds) {
+          pr.hitIds = new Set();
+          pr.velocity.multiplyScalar(0.3);
+          if (Math.random() < 0.35) pr.life = 0;
+        }
+        for (const z of this.zones) {
+          const zt = z.spec.zone?.type;
+          if ((zt === 'dome' || zt === 'wall') && Math.hypot(pr.mesh.position.x - z.x, pr.mesh.position.z - z.z) <= z.spec.radius) pr.life = 0;
+        }
+      }
+
+      pr.mesh.position.addScaledVector(pr.velocity, dt);
+      if (pr.spin) {
+        pr.mesh.rotation.x += dt * 8;
+        pr.mesh.rotation.y += dt * 5;
+        pr.velocity.y -= 4 * dt;
+      }
+
+      let hit = pr.life <= 0 || pr.mesh.position.y <= 0.1;
+      const spec = pr.spec;
+      const fx: HitFx = {
+        heavy: spec?.heavy,
+        status: spec?.status,
+        magic: spec?.tome === 'energy',
+        fire: spec?.tome === 'fire',
+      };
+
+      if (!hit && pr.fromPlayer) {
         for (const e of this.enemies) {
-          if (!e.alive) continue;
-          const dist = Math.hypot(
-            e.mesh.position.x - p.mesh.position.x,
-            e.mesh.position.z - p.mesh.position.z,
-          );
+          if (!this.canHitEnemy(e) || pr.hitIds?.has(e.id)) continue;
+          const dist = Math.hypot(e.mesh.position.x - pr.mesh.position.x, e.mesh.position.z - pr.mesh.position.z);
           if (
-            dist <= e.radius + 0.55 &&
-            p.mesh.position.y >= e.mesh.position.y - 0.5 &&
-            p.mesh.position.y <= e.mesh.position.y + e.height + 0.7
+            dist <= e.radius + 0.6 &&
+            pr.mesh.position.y >= e.mesh.position.y - 0.6 &&
+            pr.mesh.position.y <= e.mesh.position.y + e.height + 0.8
           ) {
-            hit = true;
-            this.damageEnemy(e, p.damage, p.splashRadius > 0, p.splashRadius > 0, p.applyBurnDps, 0, 0);
+            const v = pr.velocity.clone().setY(0).normalize();
+            const knock = spec?.knock ?? 0;
+            this.damageEnemy(e, pr.damage, pr.splashRadius > 0, pr.splashRadius > 0 || !!spec?.heavy, pr.applyBurnDps, v.x * knock, v.z * knock, fx);
+            pr.hitIds?.add(e.id);
+            if ((pr.pierceLeft ?? 0) > 0) {
+              pr.pierceLeft! -= 1;
+              pr.homingTarget = pr.homingTarget === undefined ? undefined : null;
+            } else {
+              hit = true;
+            }
             break;
           }
         }
         if (!hit) {
           for (const prop of this.city.props) {
             if (prop.destroyed) continue;
-            const dist = Math.hypot(
-              prop.position.x - p.mesh.position.x,
-              prop.position.z - p.mesh.position.z,
-            );
-            if (dist <= prop.radius + 0.45 && p.mesh.position.y <= prop.height + 0.6) {
+            const dist = Math.hypot(prop.position.x - pr.mesh.position.x, prop.position.z - pr.mesh.position.z);
+            if (dist <= prop.radius + 0.45 && pr.mesh.position.y <= prop.height + 0.6) {
               hit = true;
-              this.damageProp(prop, p.damage * 1.2);
+              this.damageProp(prop, pr.damage * 1.2 * p.propMul);
               break;
             }
           }
         }
+        if (!hit && pr.spin && this.isInsideBuilding(pr.mesh.position.x, pr.mesh.position.y, pr.mesh.position.z)) hit = true;
 
-        // Explosive Hypernova splash (Solar Flare Rank 3)
-        if (hit && p.splashRadius > 0) {
-          this.spawnShockwave(p.mesh.position.x, Math.max(0.2, p.mesh.position.y), p.mesh.position.z, p.splashRadius, 0xf97316);
+        if (hit && pr.splashRadius > 0) {
+          const col = spec ? this.colorNum(spec.color) : 0xf97316;
+          this.spawnShockwave(pr.mesh.position.x, Math.max(0.2, pr.mesh.position.y), pr.mesh.position.z, pr.splashRadius, col);
           soundEngine.playShatter(1.1);
+          if (pr.spin) this.spawnDebrisBurst(pr.mesh.position.x, pr.mesh.position.y, pr.mesh.position.z, 8, 0x94a3b8);
           for (const e of this.enemies) {
-            if (!e.alive) continue;
-            if (e.mesh.position.distanceTo(p.mesh.position) <= p.splashRadius) {
-              this.damageEnemy(e, p.damage * 0.6, true, true, p.applyBurnDps, 0, 0);
+            if (!this.canHitEnemy(e) || pr.hitIds?.has(e.id)) continue;
+            if (e.mesh.position.distanceTo(pr.mesh.position) <= pr.splashRadius + e.radius) {
+              this.damageEnemy(e, pr.damage * 0.6, true, true, pr.applyBurnDps, 0, 0, { ...fx, noTag: false });
             }
           }
           for (const prop of this.city.props) {
-            if (!prop.destroyed && prop.position.distanceTo(p.mesh.position) <= p.splashRadius) {
-              this.damageProp(prop, p.damage);
+            if (!prop.destroyed && prop.position.distanceTo(pr.mesh.position) <= pr.splashRadius) {
+              this.damageProp(prop, pr.damage * p.propMul);
             }
           }
         }
-      } else if (!hit && !p.fromPlayer) {
-        const dx = p.mesh.position.x - this.playerPos.x;
-        const dz = p.mesh.position.z - this.playerPos.z;
-        const dy = Math.abs(p.mesh.position.y - (this.playerPos.y + 1.1));
+      } else if (!hit && !pr.fromPlayer) {
+        const dx = pr.mesh.position.x - this.playerPos.x;
+        const dz = pr.mesh.position.z - this.playerPos.z;
+        const dy = Math.abs(pr.mesh.position.y - (this.playerPos.y + 1.1));
         if (Math.hypot(dx, dz) < 0.85 && dy < 1.15) {
           hit = true;
-          this.applyDamageToPlayer(p.damage);
+          this.applyDamageToPlayer(pr.damage);
         }
       }
 
       if (hit) {
-        this.scene.remove(p.mesh);
+        this.scene.remove(pr.mesh);
         this.projectiles.splice(i, 1);
       }
     }
@@ -2893,8 +3921,10 @@ export class GameEngine {
       const r = this.rings[i];
       r.life -= dt;
       const t = 1 - Math.max(0, r.life / r.maxLife);
-      const s = 0.5 + t * r.maxScale;
-      r.mesh.scale.set(s, s, 1);
+      if (!r.beam) {
+        const s = 0.5 + t * r.maxScale;
+        r.mesh.scale.set(s, s, 1);
+      }
       (r.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.82;
       if (r.life <= 0) {
         this.scene.remove(r.mesh);
@@ -3036,12 +4066,22 @@ export class GameEngine {
       }
     }
 
-    const flareRank = this.getSkillRank('sol_flare');
-    const slamRank = this.getSkillRank('jug_slam');
-    const tpRank = this.getSkillRank('str_teleport');
-    const mendRank = this.getSkillRank('sol_mending');
-    const velRank = this.getSkillRank('str_velocity');
-    const strRank = this.getSkillRank('jug_strength');
+    const slotInfo = (i: number) => {
+      const id = this.progression.powers?.loadout?.[i] ?? null;
+      const a = id ? this.kit.actives[id] : undefined;
+      if (!a) return { readyIn: 0, maxCooldown: 1, unlocked: false, rank: 0, label: '', abilityId: null };
+      return {
+        readyIn: a.charges > 1 && (this.abilityCharges[a.id] ?? a.charges) > 0 ? 0 : Math.max(0, this.abilityCd[a.id] ?? 0),
+        maxCooldown: a.cd,
+        unlocked: true,
+        rank: 1,
+        label: this.gateAnchor && a.kind === 'gate' ? 'Return' : a.short,
+        color: a.color,
+        abilityId: a.id,
+        cost: this.reactorTimer > 0 ? 0 : a.cost,
+        charges: a.charges > 1 ? (this.abilityCharges[a.id] ?? a.charges) : undefined,
+      };
+    };
 
     const snapshot: HudSnapshot = {
       hp: Math.round(this.hp),
@@ -3052,7 +4092,7 @@ export class GameEngine {
       isFlying: this.isFlying,
       isAirborne: !this.isGrounded,
       comboCount: this.comboCount,
-      phoenixReady: this.getSkillRank('sol_phoenix') > 0 && this.phoenixReady,
+      phoenixReady: false,
       currentDistrict: getDistrictAt(this.playerPos.x, this.playerPos.z),
       playerPos: { x: this.playerPos.x, y: this.playerPos.y, z: this.playerPos.z },
       playerYaw: this.playerYaw,
@@ -3063,17 +4103,23 @@ export class GameEngine {
       radarBlips,
       damageNumbers: projectedTags,
       cooldowns: {
-        melee: { readyIn: this.meleeCd, maxCooldown: 0.28, unlocked: true, rank: strRank },
-        flare: { readyIn: this.flareCd, maxCooldown: flareRank >= 3 ? 0.65 : 0.42, unlocked: flareRank > 0, rank: flareRank },
-        slam: { readyIn: this.slamCd, maxCooldown: Math.max(2.0, 3.2 - slamRank * 0.35), unlocked: slamRank > 0, rank: slamRank },
-        teleport: { readyIn: this.teleportCd, maxCooldown: tpRank === 1 ? 3.0 : tpRank === 2 ? 2.1 : 1.3, unlocked: tpRank > 0, rank: tpRank },
-        mending: { readyIn: this.mendingCd, maxCooldown: Math.max(4.4, 6.5 - mendRank * 0.7), unlocked: mendRank > 0, rank: mendRank },
-        dash: { readyIn: this.dashCd, maxCooldown: Math.max(0.75, 1.55 - velRank * 0.14), unlocked: true, rank: velRank },
+        melee: { readyIn: this.meleeCd, maxCooldown: 0.28, unlocked: true, rank: 0 },
+        flare: slotInfo(0),
+        slam: slotInfo(1),
+        teleport: slotInfo(2),
+        mending: slotInfo(3),
+        dash: { readyIn: this.dashCd, maxCooldown: 1.4 * this.kit.passives.dashCdMul, unlocked: true, rank: 0 },
       },
       pointerLocked: this.pointerLocked,
       gameOver: this.gameOver,
       crimes: crimeHud,
       heroLevel: this.progression.level,
+      shield: Math.round(this.shieldHp),
+      shieldMax: this.shieldMax,
+      charge: Math.round(this.charge),
+      buffName: this.buff ? this.buff.spec.name : this.reactorTimer > 0 ? 'Reactor' : null,
+      buffLeft: this.buff ? Math.ceil(this.buff.t) : Math.ceil(this.reactorTimer),
+      canFly: this.kit.passives.canFly,
     };
 
     this.callbacks.onHudUpdate(snapshot);

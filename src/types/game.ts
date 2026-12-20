@@ -1,3 +1,5 @@
+import type { StrainId, TomeId } from '../data/tomes';
+
 export type SkillArchetype = 'core' | 'juggernaut' | 'stratos' | 'solaris' | 'synergy';
 
 export type SkillId =
@@ -70,7 +72,7 @@ export interface HeroProfile {
   hairColor: string;
   starterAccent: string;
   /** Genesis strain chosen after the accident: the only branch that can reach tiers III-IV */
-  strain?: 'juggernaut' | 'stratos' | 'solaris';
+  strain?: string;
 }
 
 export type DistrictId =
@@ -227,7 +229,23 @@ export interface EquippedCosmetics {
 
 export type SkillRanks = Partial<Record<SkillId, number>>;
 
+/** Tome power state (see src/game/powerSystem.ts for the rules) */
+export interface PowerState {
+  origin: StrainId | null;
+  /** Learned tomes, never more than 3 */
+  tomes: TomeId[];
+  /** Unlocked node ids (foundations included) */
+  nodes: string[];
+  hybrids: string[];
+  discovered: TomeId[];
+  /** 4 equipped active power ids */
+  loadout: (string | null)[];
+  /** Highest tome slot already announced to the player */
+  slotsAnnounced: number;
+}
+
 export interface PlayerProgression {
+  powers: PowerState;
   heroProfile: HeroProfile;
   level: number;
   xp: number;
@@ -255,6 +273,12 @@ export interface AbilityCooldownInfo {
   maxCooldown: number;
   unlocked: boolean;
   rank: number;
+  /** Button label for loadout slots */
+  label?: string;
+  color?: string;
+  abilityId?: string | null;
+  cost?: number;
+  charges?: number;
 }
 
 export interface RadarBlip {
@@ -342,4 +366,10 @@ export interface HudSnapshot {
   gameOver: boolean;
   crimes: CrimeHudInfo[];
   heroLevel: number;
+  shield: number;
+  shieldMax: number;
+  charge: number;
+  buffName: string | null;
+  buffLeft: number;
+  canFly: boolean;
 }

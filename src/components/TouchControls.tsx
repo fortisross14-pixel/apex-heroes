@@ -90,11 +90,12 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   const renderSkillButton = (
     slot: 'flare' | 'slam' | 'teleport' | 'mending' | 'dash',
     label: string,
-    Icon: React.FC<{ className?: string }>,
+    Icon: React.FC<{ className?: string; style?: React.CSSProperties }>,
     accentClass: string,
     posClass: string,
   ) => {
     const info = hud.cooldowns[slot];
+    if (slot !== 'dash' && !info.unlocked) return null;
     const locked = !info.unlocked;
     const onCd = info.readyIn > 0.05;
     return (
@@ -113,8 +114,17 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
               : 'border-white/30 bg-[#0b1324]/88 text-white'
         }`}
       >
-        <Icon className={`h-4 w-4 ${locked ? 'text-slate-600' : accentClass}`} />
-        <span className="mt-0.5 text-[9px] font-bold leading-none">{label}</span>
+        {locked && slot !== 'dash' ? (
+          <span className="text-[9px] font-bold leading-none text-slate-600">—</span>
+        ) : (
+          <>
+            <Icon className={`h-4 w-4 ${locked ? 'text-slate-600' : accentClass}`} style={info.color ? { color: info.color } : undefined} />
+            <span className="mt-0.5 max-w-[44px] truncate text-[9px] font-bold leading-none">{info.label || label}</span>
+          </>
+        )}
+        {info.charges !== undefined && info.charges > 0 && (
+          <span className="absolute -right-0.5 -top-0.5 rounded-full bg-indigo-500 px-1 text-[9px] font-bold text-white">{info.charges}</span>
+        )}
         {onCd && (
           <span className="absolute inset-0 flex items-center justify-center rounded-full bg-slate-950/75 font-mono-num text-xs font-bold text-white">
             {info.readyIn.toFixed(1)}
@@ -236,10 +246,10 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
         {/* Outer Skill Arc around Strike */}
         {renderSkillButton('dash', 'Dash', Wind, 'text-cyan-300', 'bottom-3 right-[92px]')}
-        {renderSkillButton('flare', 'Solar', Flame, 'text-orange-400', 'bottom-[68px] right-[92px]')}
-        {renderSkillButton('slam', 'Slam', Shield, 'text-amber-400', 'bottom-[122px] right-[72px]')}
-        {renderSkillButton('teleport', 'Blink', Sparkles, 'text-indigo-300', 'bottom-[156px] right-[20px]')}
-        {renderSkillButton('mending', 'Mend', HeartPulse, 'text-emerald-400', 'bottom-[74px] right-[148px]')}
+        {renderSkillButton('flare', 'Power', Sparkles, 'text-orange-400', 'bottom-[68px] right-[92px]')}
+        {renderSkillButton('slam', 'Power', Sparkles, 'text-amber-400', 'bottom-[122px] right-[72px]')}
+        {renderSkillButton('teleport', 'Power', Sparkles, 'text-indigo-300', 'bottom-[156px] right-[20px]')}
+        {renderSkillButton('mending', 'Power', Sparkles, 'text-emerald-400', 'bottom-[74px] right-[148px]')}
 
         {/* Flight Toggle (when Skybound Flight R2+ is unlocked) */}
         {flightUnlocked && (
