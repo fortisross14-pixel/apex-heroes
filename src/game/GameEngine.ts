@@ -23,7 +23,9 @@ import { createEnemyEntity, EnemyEntity } from './enemies';
 import { crimeRewards, dangerFor, DANGER_COLORS, enemyLevelScale, pickTemplate, CrimeTemplate } from './crimes';
 import { buildHeroRig, HeroRig } from './heroBuilder';
 import { ActiveSpec, Kit, StatusApply } from '../data/tomes';
-import { compileKit, defaultPassives, visualRanks } from './powerSystem';
+import { compileKit, defaultPassives, heroAttachments, visualRanks } from './powerSystem';
+import { AttachmentId, HeroAnim, HeroModel, isHeroModelReady, preloadHeroModels } from './heroModel';
+import { COSMETIC_CATALOG } from '../data/cosmetics';
 import { createCityTextures } from './textures';
 
 interface Projectile {
@@ -168,6 +170,9 @@ export class GameEngine {
   private pmremEnv: THREE.WebGLRenderTarget;
   private city: CityWorld;
   private heroRig!: HeroRig;
+  private heroModel: HeroModel | null = null;
+  private castAnim: HeroAnim | null = null;
+  private wasGrounded = true;
 
   private enemies: EnemyEntity[] = [];
   private projectiles: Projectile[] = [];
@@ -938,6 +943,72 @@ export class GameEngine {
     this.heroRig.root.position.copy(this.playerPos);
     this.heroRig.root.rotation.y = this.playerYaw;
     this.scene.add(this.heroRig.root);
+    this.attachHeroModel();
+  }
+
+  /** Swap the procedural body for Astra's rigged model once its file has loaded. */
+  private attachHeroModel() {
+    this.heroModel?.dispose();
+    this.heroModel = null;
+    const prof = this.progression.heroProfile;
+    const build = prof.build ?? 'athletic';
+    if (!isHeroModelReady(build)) {
+      void preloadHeroModels(build).then((ok) => {
+        if (ok && !this.disposed && (this.progression.heroProfile.build ?? 'athletic') === build) this.rebuildHeroMesh();
+      });
+      return;
+    }
+    const cos = this.progression.equippedCosmetics;
+    const suit = COSMETIC_CATALOG.find((c) => c.id === cos.suit) ?? COSMETIC_CATALOG[0];
+    const aura = COSMETIC_CATALOG.find((c) => c.id === cos.aura);
+    const powered = this.progression.prologueDone && (this.progression.powers?.tomes.length ?? 0) > 0;
+    const model = new HeroModel({
+      build,
+      primary: suit.primaryColor,
+      secondary: suit.secondaryColor,
+      accent: cos.aura === 'aura_cyan' || !aura ? prof.starterAccent : aura.primaryColor,
+      skin: prof.skinTone,
+      hair: prof.hairColor,
+      powered,
+      attachments: heroAttachments(this.progression) as AttachmentId[],
+    });
+    // hide the procedural body, keep the ground shadow
+    for (const child of this.heroRig.root.children) {
+      const isShadow = (child as THREE.Mesh).isMesh && (child as THREE.Mesh).geometry?.type === 'CircleGeometry';
+      if (!isShadow) child.visible = false;
+    }
+    this.heroRig.root.add(model.root);
+    this.heroModel = model;
+  }
+
+  private animateHeroModel(dt: number) {
+    const m = this.heroModel;
+    if (!m) return;
+    const speed = Math.hypot(this.playerVel.x, this.playerVel.z);
+    const landed = this.isGrounded && !this.wasGrounded;
+    this.wasGrounded = this.isGrounded;
+    if (this.gameOver) {
+      if (m.playing !== 'death') m.play('death');
+    } else if (this.castAnim) {
+      m.play(this.castAnim, 1.4, 0.08);
+      this.castAnim = null;
+    } else if (this.punchAnimTimer > 0.2 && !m.busy) {
+      m.play(`punch_${Math.max(1, Math.min(3, this.comboCount))}` as HeroAnim, 1.5, 0.06);
+    } else if (this.dashTimer > 0 && !m.busy) {
+      m.play(this.chargeState ? 'sprint' : 'dodge', 1.6, 0.06);
+    } else if (!m.busy) {
+      if (this.isFlying) m.play(speed > 3 ? 'fly_fwd' : 'fly_idle', 1, 0.25);
+      else if (this.diveSpec) m.play('fall', 1.5);
+      else if (!this.isGrounded) {
+        const hovering = this.kit.passives.doubleJump && (this.keys.has('Space') || this.virtualJumpHeld) && this.playerVel.y <= 0.5;
+        m.play(hovering ? 'glide' : this.playerVel.y > 0 ? 'jump' : 'fall', 1, 0.2);
+      } else if (landed) m.play('land', 1.6, 0.05);
+      else if (speed > 15) m.play('sprint', speed / 18, 0.2);
+      else if (speed > 6.5) m.play('run', speed / 11, 0.2);
+      else if (speed > 0.6) m.play('walk', Math.max(0.6, speed / 4), 0.2);
+      else m.play('idle', 1, 0.3);
+    }
+    m.update(dt);
   }
 
   // =========================================================================
@@ -1142,6 +1213,9 @@ export class GameEngine {
     }
     // Invalid casts (no target, blocked destination) cost nothing
     if (!this.executeActive(a)) return;
+    const animFor: Record<string, HeroAnim> = { bolt: 'cast_flare', nova: a.heavy ? 'slam' : 'cast_flare', blink: 'teleport', gate: 'teleport', heal: 'cast_heal', shield: 'cast_heal', buff: 'cast_heal', throw: 'throw', command: 'cast_flare', zone: 'cast_heal', dive: 'jump', charge: 'sprint' };
+    if (a.cone && a.tome === 'might') this.castAnim = 'punch_3';
+    else this.castAnim = animFor[a.kind] ?? null;
     this.energy -= cost;
     if (a.charges > 1) {
       this.abilityCharges[a.id] = charges - 1;
@@ -3261,6 +3335,10 @@ export class GameEngine {
   }
 
   private updateHeroAnimation(dt: number) {
+    if (this.heroModel) {
+      this.animateHeroModel(dt);
+      return;
+    }
     const speed = Math.hypot(this.playerVel.x, this.playerVel.z);
     const rig = this.heroRig;
 

@@ -481,3 +481,32 @@ export function migrateLegacyPowers(prog: PlayerProgression, legacyStrain: strin
 export function allHybrids() {
   return HYBRIDS;
 }
+
+/** Which of Astra's add-on pieces the hero wears for this build (ids from heroModel ATTACHMENTS). */
+export function heroAttachments(prog: PlayerProgression): string[] {
+  const p = prog.powers ?? emptyPowers();
+  if (!prog.prologueDone || p.tomes.length === 0) return [];
+  const has = (id: string) => p.nodes.includes(id);
+  const out = new Set<string>();
+  for (const t of p.tomes) {
+    if (t === 'might') out.add('gauntlets');
+    if (t === 'flight') out.add('ankle_fins');
+    if (t === 'fire') out.add('flare_orbs');
+    if (t === 'frost') out.add('shards');
+    if (t === 'water') out.add('collar');
+    if (t === 'energy') out.add('conduits');
+    if (t === 'space') out.add('phase_blades');
+    if (t === 'telekinesis') out.add('visor');
+    if (t === 'domination') out.add('halo');
+  }
+  if (p.nodes.filter((id) => id.startsWith('might_')).length >= 5) out.add('pauldrons');
+  if (has('might_a5') || has('might_b5')) out.add('titan_reactors');
+  if (has('might_c5')) out.add('exoframe');
+  if (has('flight_a3')) out.add('wings_aero');
+  if (has('flight_b2')) out.add('jetpack');
+  if (has('fire_c5') || has('fire_a5')) out.add('ember_wings');
+  if (has('energy_b2')) out.add('collar');
+  // wings: never two pairs
+  if (out.has('ember_wings')) out.delete('wings_aero');
+  return [...out];
+}
