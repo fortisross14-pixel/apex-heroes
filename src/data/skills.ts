@@ -45,6 +45,7 @@ export const SKILL_TREE: SkillNode[] = [
   // ================= CENTRAL ORIGIN HUB =================
   {
     id: 'genesis_core',
+    tier: 1,
     archetype: 'core',
     name: 'Genesis Spark',
     maxRank: 1,
@@ -62,6 +63,7 @@ export const SKILL_TREE: SkillNode[] = [
   // ================= ARCHETYPE 1: JUGGERNAUT (LEFT) =================
   {
     id: 'jug_strength',
+    tier: 1,
     archetype: 'juggernaut',
     name: 'Titan Strength',
     hotkey: 'LMB',
@@ -78,6 +80,7 @@ export const SKILL_TREE: SkillNode[] = [
   },
   {
     id: 'jug_resilience',
+    tier: 1,
     archetype: 'juggernaut',
     name: 'Dense Resilience',
     maxRank: 5,
@@ -93,6 +96,7 @@ export const SKILL_TREE: SkillNode[] = [
   },
   {
     id: 'jug_slam',
+    tier: 2,
     archetype: 'juggernaut',
     name: 'Seismic Slam',
     hotkey: 'Q',
@@ -109,6 +113,7 @@ export const SKILL_TREE: SkillNode[] = [
   },
   {
     id: 'jug_recovery',
+    tier: 2,
     archetype: 'juggernaut',
     name: 'Hulk Recovery',
     maxRank: 3,
@@ -124,6 +129,7 @@ export const SKILL_TREE: SkillNode[] = [
   },
   {
     id: 'jug_colossus',
+    tier: 4,
     archetype: 'juggernaut',
     name: 'Colossus Overdrive',
     maxRank: 1,
@@ -145,6 +151,7 @@ export const SKILL_TREE: SkillNode[] = [
   // ================= ARCHETYPE 2: STRATOS (TOP) =================
   {
     id: 'str_velocity',
+    tier: 1,
     archetype: 'stratos',
     name: 'Hyper Velocity',
     hotkey: 'Shift',
@@ -161,6 +168,7 @@ export const SKILL_TREE: SkillNode[] = [
   },
   {
     id: 'str_capacitor',
+    tier: 1,
     archetype: 'stratos',
     name: 'Meta Capacitor',
     maxRank: 5,
@@ -176,6 +184,7 @@ export const SKILL_TREE: SkillNode[] = [
   },
   {
     id: 'str_flight',
+    tier: 3,
     archetype: 'stratos',
     name: 'Skybound Flight',
     hotkey: 'F',
@@ -192,12 +201,13 @@ export const SKILL_TREE: SkillNode[] = [
   },
   {
     id: 'str_teleport',
+    tier: 2,
     archetype: 'stratos',
     name: 'Phase Teleport',
     hotkey: 'C',
     maxRank: 3,
     costPerRank: 1,
-    requires: [{ id: 'str_capacitor', minRank: 2 }],
+    requires: [{ id: 'str_capacitor', minRank: 1 }],
     gameplaySummary:
       'Unlocks [C] instant spatial blink forward—phase right behind Shield Enforcers or out of boss telegraphs.',
     rankScaleSummary: 'Blink distance 15m -> 24m -> 35m · Cooldown 3.0s -> 2.1s -> 1.3s.',
@@ -208,6 +218,7 @@ export const SKILL_TREE: SkillNode[] = [
   },
   {
     id: 'str_quantum',
+    tier: 4,
     archetype: 'stratos',
     name: 'Quantum Aftershock',
     maxRank: 1,
@@ -229,6 +240,7 @@ export const SKILL_TREE: SkillNode[] = [
   // ================= ARCHETYPE 3: SOLARIS (RIGHT) =================
   {
     id: 'sol_conduit',
+    tier: 1,
     archetype: 'solaris',
     name: 'Primal Conduit',
     maxRank: 3,
@@ -244,6 +256,7 @@ export const SKILL_TREE: SkillNode[] = [
   },
   {
     id: 'sol_flare',
+    tier: 2,
     archetype: 'solaris',
     name: 'Solar Flare',
     hotkey: 'E',
@@ -260,6 +273,7 @@ export const SKILL_TREE: SkillNode[] = [
   },
   {
     id: 'sol_inferno',
+    tier: 3,
     archetype: 'solaris',
     name: 'Primal Inferno',
     maxRank: 3,
@@ -275,6 +289,7 @@ export const SKILL_TREE: SkillNode[] = [
   },
   {
     id: 'sol_mending',
+    tier: 2,
     archetype: 'solaris',
     name: 'Primal Mending',
     hotkey: 'R',
@@ -291,6 +306,7 @@ export const SKILL_TREE: SkillNode[] = [
   },
   {
     id: 'sol_phoenix',
+    tier: 4,
     archetype: 'solaris',
     name: 'Phoenix Lattice',
     maxRank: 1,
@@ -312,6 +328,7 @@ export const SKILL_TREE: SkillNode[] = [
   // ================= CROSS-ARCHETYPE SYNERGY BRIDGES =================
   {
     id: 'syn_meteor_drop',
+    tier: 3,
     archetype: 'synergy',
     name: 'Meteor Drop',
     maxRank: 1,
@@ -331,6 +348,7 @@ export const SKILL_TREE: SkillNode[] = [
   },
   {
     id: 'syn_searing_blink',
+    tier: 3,
     archetype: 'synergy',
     name: 'Searing Blink',
     maxRank: 1,

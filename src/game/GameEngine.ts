@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { soundEngine } from '../audio/soundEngine';
-import { getDistrictAt } from '../data/districts';
+import { DISTRICTS, getDistrictAt } from '../data/districts';
 import { getContextualQuestForNpc, getNextMainChapter } from '../data/missions';
 import {
   ActiveQuestState,
@@ -20,6 +20,7 @@ import {
 } from '../types/game';
 import { buildCityWorld, CityWorld, DestructibleProp } from './cityWorld';
 import { createEnemyEntity, EnemyEntity } from './enemies';
+import { crimeRewards, dangerFor, DANGER_COLORS, enemyLevelScale, pickTemplate, CrimeTemplate } from './crimes';
 import { buildHeroRig, HeroRig } from './heroBuilder';
 import { createCityTextures } from './textures';
 
@@ -65,6 +66,7 @@ export interface EngineCallbacks {
   onComms: (msg: Omit<CommsMessage, 'id'>) => void;
   onEvent: (text: string, tone: 'cash' | 'xp' | 'skill' | 'mission' | 'alert') => void;
   onToggleModal: (modal: 'skills' | 'shop' | 'missions') => void;
+  onCrimeStopped: (title: string, xp: number, money: number) => void;
 }
 
 const MAX_DEBRIS = 90;
@@ -84,6 +86,47 @@ function detectSoftwareWebGL(renderer: THREE.WebGLRenderer): boolean {
   } catch {
     return false;
   }
+}
+
+interface CrimeState {
+  id: number;
+  template: CrimeTemplate;
+  level: number;
+  x: number;
+  z: number;
+  active: boolean;
+  timeLeft: number | null;
+  age: number;
+  marker: THREE.Group;
+  label: THREE.Sprite;
+  labelKey: string;
+}
+
+function makeLabelSprite(text: string, color: string): THREE.Sprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = 'rgba(9,14,26,0.82)';
+  const r = 28;
+  ctx.beginPath();
+  ctx.roundRect(8, 16, 496, 96, r);
+  ctx.fill();
+  ctx.lineWidth = 6;
+  ctx.strokeStyle = color;
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.font = 'bold 52px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 256, 66, 470);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const sprite = new THREE.Sprite(
+    new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }),
+  );
+  sprite.renderOrder = 10;
+  return sprite;
 }
 
 export class GameEngine {
@@ -153,6 +196,12 @@ export class GameEngine {
   private waypointMesh: THREE.Group;
   private lastDistrictId: string = 'brick_quarter';
   private nearbyNpc: NearbyNpcPrompt | null = null;
+
+  // Street crimes (procedural open-world jobs)
+  private crimes: CrimeState[] = [];
+  private crimeSpawnTimer = 4;
+  private crimesEnabled = false;
+  private nextCrimeId = 1;
 
   // Input state (Keyboard/Mouse + Mobile Touch Virtual Pad)
   private keys = new Set<string>();
@@ -474,6 +523,11 @@ export class GameEngine {
 
   public respawnPlayer() {
     this.gameOver = false;
+    // Losing a mission resets it: go get stronger and try again
+    if (this.activeQuest && !this.activeQuest.completed && this.currentQuestDef?.id !== 'prologue') {
+      this.abandonQuest();
+    }
+    this.clearAllCrimes();
     this.hp = this.maxHp;
     this.energy = this.maxEnergy;
     this.phoenixReady = true;
@@ -489,6 +543,33 @@ export class GameEngine {
     this.snapCameraBehindPlayer();
     this.callbacks.onEvent('Revived in Old Brick Quarter', 'mission');
     this.emitHud();
+  }
+
+  public abandonQuest() {
+    this.clearQuestEntities();
+    this.currentQuestDef = null;
+    this.activeQuest = null;
+    this.syncWaypointBeacon();
+    this.city.updateNpcMarkers(this.progression, null);
+    this.emitHud();
+  }
+
+  public setCrimesEnabled(enabled: boolean) {
+    this.crimesEnabled = enabled;
+    if (!enabled) this.clearAllCrimes();
+  }
+
+  /** Scene 0 climax: the Genesis canister blows up in the hero's hands. */
+  public playGenesisAccident() {
+    const { x, z } = this.playerPos;
+    soundEngine.playShatter(2);
+    soundEngine.playUnlock();
+    this.shakeIntensity = 1.2;
+    this.hitStopTimer = 0.12;
+    this.spawnShockwave(x, 0.4, z, 22, 0x38bdf8);
+    this.spawnShockwave(x, 1.6, z, 14, 0xf8fafc);
+    this.spawnDebrisBurst(x, 1.2, z, 30, 0x38bdf8);
+    this.spawnDebrisBurst(x, 1.2, z, 20, 0xf59e0b);
   }
 
   public startQuest(quest: QuestDefinition, stepIndex = 0) {
@@ -583,12 +664,13 @@ export class GameEngine {
   private clearQuestEntities() {
     // Remove boss telegraph rings & enemies belonging to previous mission (keep 2 ambient drones)
     for (const enemy of this.enemies) {
+      if (enemy.crimeId !== undefined) continue;
       if (enemy.telegraphRingMesh) {
         this.scene.remove(enemy.telegraphRingMesh);
       }
       this.scene.remove(enemy.mesh);
     }
-    this.enemies = [];
+    this.enemies = this.enemies.filter((e) => e.crimeId !== undefined);
 
     // Remove previous quest-tagged props (pylons, mission relays, crates)
     for (let i = this.city.props.length - 1; i >= 0; i--) {
@@ -617,6 +699,7 @@ export class GameEngine {
       waypoint: { ...step.waypoint },
       objectives: step.objectives.map((o) => ({ ...o, current: 0 })),
       completed: false,
+      recommendedLevel: quest.recommendedLevel ?? 1,
     };
 
     this.waypointMesh.position.set(step.waypoint.x, 0, step.waypoint.z);
@@ -632,13 +715,15 @@ export class GameEngine {
     if (plan) {
       const cx = step.waypoint.x;
       const cz = step.waypoint.z;
+      const qLevel = quest.recommendedLevel ?? 1;
+      const hpMul = quest.id === 'prologue' ? 0.45 : 1;
 
       const spawnCluster = (kind: EnemyKind, count: number, minR: number, maxR: number) => {
         for (let i = 0; i < count; i++) {
           const a = (i / Math.max(1, count)) * Math.PI * 2 + Math.random() * 0.6;
           const r = minR + Math.random() * (maxR - minR);
           const pos = this.findSafeSpot(cx + Math.cos(a) * r, cz + Math.sin(a) * r);
-          this.spawnEnemy(kind, pos.x, pos.z);
+          this.spawnEnemy(kind, pos.x, pos.z, qLevel, { hpMul });
         }
       };
 
@@ -649,7 +734,7 @@ export class GameEngine {
       if (plan.mechs) spawnCluster('mech', plan.mechs, 6, 12);
       if (plan.boss) {
         const bPos = this.findSafeSpot(cx, cz);
-        this.spawnEnemy(plan.boss, bPos.x, bPos.z);
+        this.spawnEnemy(plan.boss, bPos.x, bPos.z, qLevel);
       }
 
       const spawnPropRing = (
@@ -731,8 +816,32 @@ export class GameEngine {
     return { x: sx, z: sz };
   }
 
-  private spawnEnemy(kind: EnemyKind, x: number, z: number): EnemyEntity {
+  private spawnEnemy(
+    kind: EnemyKind,
+    x: number,
+    z: number,
+    level = 1,
+    opts: { crimeId?: number; hpMul?: number } = {},
+  ): EnemyEntity {
     const enemy = createEnemyEntity(kind, x, z);
+    const scale = enemyLevelScale(level);
+    enemy.level = level;
+    enemy.maxHp = Math.round(enemy.maxHp * scale.hp * (opts.hpMul ?? 1));
+    enemy.hp = enemy.maxHp;
+    enemy.damage = enemy.damage * scale.damage;
+    enemy.rewardXp = Math.max(3, Math.round(enemy.rewardXp * scale.xp));
+    enemy.rewardMoney = Math.round(enemy.rewardMoney * 0.5 * (1 + (level - 1) * 0.1));
+    if (opts.crimeId !== undefined) {
+      enemy.crimeId = opts.crimeId;
+      enemy.idleBeyond = 34;
+    }
+    const tag = makeLabelSprite(
+      `Lv ${level}`,
+      DANGER_COLORS[dangerFor(level, this.progression.level)],
+    );
+    tag.scale.set(1.5, 0.375, 1);
+    tag.position.set(0, enemy.height + 1.05, 0);
+    enemy.mesh.add(tag);
     if (enemy.isBoss) {
       // Create reusable red ground danger telegraph ring in world space
       const ring = new THREE.Mesh(
@@ -1428,6 +1537,7 @@ export class GameEngine {
     knockZ: number,
   ) {
     if (!enemy.alive) return;
+    amount *= 1 + (this.progression.level - 1) * 0.05;
 
     // Boss Pylon Shield Check (Warden Krell & Director Voss)
     if (enemy.shieldActive) {
@@ -1541,7 +1651,11 @@ export class GameEngine {
       }
       this.scene.remove(enemy.mesh);
       this.callbacks.onGainRewards(enemy.rewardMoney, enemy.rewardXp, 0, 1);
-      this.advanceObjective(enemy.kind);
+      if (enemy.crimeId !== undefined) {
+        this.onCrimeEnemyDown(enemy.crimeId);
+      } else {
+        this.advanceObjective(enemy.kind);
+      }
     }
   }
 
@@ -1755,6 +1869,177 @@ export class GameEngine {
   // PER-FRAME SIMULATION LOOP
   // =========================================================================
 
+  // =========================================================================
+  // REACH OBJECTIVES & STREET CRIMES
+  // =========================================================================
+
+  private updateReachObjectives() {
+    if (!this.activeQuest || this.activeQuest.completed) return;
+    const hasReach = this.activeQuest.objectives.some((o) => o.targetKind === 'reach' && o.current < o.required);
+    if (!hasReach) return;
+    const d = Math.hypot(
+      this.activeQuest.waypoint.x - this.playerPos.x,
+      this.activeQuest.waypoint.z - this.playerPos.z,
+    );
+    if (d < 4.5) this.advanceObjective('reach');
+  }
+
+  private updateCrimes(dt: number) {
+    if (!this.crimesEnabled) return;
+
+    // Spawn new crimes around the hero (2-3 at a time)
+    this.crimeSpawnTimer -= dt;
+    if (this.crimeSpawnTimer <= 0) {
+      this.crimeSpawnTimer = 9 + Math.random() * 8;
+      if (this.crimes.length < 3) this.spawnCrime();
+    }
+
+    for (let i = this.crimes.length - 1; i >= 0; i--) {
+      const c = this.crimes[i];
+      c.age += dt;
+      const dist = Math.hypot(c.x - this.playerPos.x, c.z - this.playerPos.z);
+
+      // Refresh label colour when the hero levels up
+      const danger = dangerFor(c.level, this.progression.level);
+      const key = `${danger}`;
+      if (key !== c.labelKey) {
+        c.marker.remove(c.label);
+        c.label = makeLabelSprite(`Lv ${c.level} · ${c.template.title}`, DANGER_COLORS[danger]);
+        c.label.scale.set(9, 2.25, 1);
+        c.label.position.y = 9;
+        c.marker.add(c.label);
+        c.labelKey = key;
+      }
+      c.marker.rotation.y += dt * 0.6;
+
+      if (!c.active) {
+        if (dist < 26) {
+          this.activateCrime(c);
+        } else if (c.age > 180 || dist > 170) {
+          this.removeCrime(i, null);
+        }
+        continue;
+      }
+
+      if (c.timeLeft !== null) {
+        c.timeLeft -= dt;
+        if (c.timeLeft <= 0) {
+          this.callbacks.onEvent(`${c.template.title}: they got away`, 'alert');
+          this.removeCrime(i, null);
+          continue;
+        }
+      }
+      if (dist > 120) {
+        this.callbacks.onEvent(`${c.template.title}: you left the scene`, 'alert');
+        this.removeCrime(i, null);
+      }
+    }
+  }
+
+  private spawnCrime() {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 40 + Math.random() * 50;
+      const pos = this.findSafeSpot(this.playerPos.x + Math.cos(a) * r, this.playerPos.z + Math.sin(a) * r);
+      const tooClose = this.crimes.some((c) => Math.hypot(c.x - pos.x, c.z - pos.z) < 25);
+      const nearQuest =
+        this.activeQuest && !this.activeQuest.completed
+          ? Math.hypot(this.activeQuest.waypoint.x - pos.x, this.activeQuest.waypoint.z - pos.z) < 30
+          : false;
+      if (tooClose || nearQuest) continue;
+
+      const district = getDistrictAt(pos.x, pos.z);
+      const template = pickTemplate(district.id);
+      const level = district.minLevel + Math.floor(Math.random() * (district.maxLevel - district.minLevel + 1));
+
+      const marker = new THREE.Group();
+      const color = new THREE.Color(DANGER_COLORS[dangerFor(level, this.progression.level)]);
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.35, 0.8, 30, 10, 1, true),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false }),
+      );
+      beam.position.y = 15;
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(2.2, 2.8, 24),
+        new THREE.MeshBasicMaterial({ color: '#ef4444', transparent: true, opacity: 0.7, side: THREE.DoubleSide }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.1;
+      marker.add(beam, ring);
+      marker.position.set(pos.x, 0, pos.z);
+      const label = new THREE.Sprite();
+      marker.add(label);
+      this.scene.add(marker);
+
+      this.crimes.push({
+        id: this.nextCrimeId++,
+        template,
+        level,
+        x: pos.x,
+        z: pos.z,
+        active: false,
+        timeLeft: null,
+        age: 0,
+        marker,
+        label,
+        labelKey: '',
+      });
+      return;
+    }
+  }
+
+  private activateCrime(c: CrimeState) {
+    c.active = true;
+    c.timeLeft = c.template.timer;
+    const [lo, hi] = c.template.count;
+    const count = lo + Math.floor(Math.random() * (hi - lo + 1));
+    for (let i = 0; i < count; i++) {
+      const kind = c.template.pack[Math.floor(Math.random() * c.template.pack.length)];
+      const a = (i / count) * Math.PI * 2 + Math.random() * 0.5;
+      const r = kind === 'sniper' ? 10 + Math.random() * 5 : 3 + Math.random() * 5;
+      const pos = this.findSafeSpot(c.x + Math.cos(a) * r, c.z + Math.sin(a) * r);
+      this.spawnEnemy(kind, pos.x, pos.z, c.level, { crimeId: c.id });
+    }
+    soundEngine.playCommsChirp();
+    const danger = dangerFor(c.level, this.progression.level);
+    this.callbacks.onComms({
+      speaker: 'Police Scanner',
+      role: `Lv ${c.level} · ${c.template.title}`,
+      text: danger === 'deadly' ? `${c.template.alert} They’re way out of your league — back off!` : c.template.alert,
+      accent: DANGER_COLORS[danger],
+    });
+  }
+
+  private onCrimeEnemyDown(crimeId: number) {
+    const idx = this.crimes.findIndex((c) => c.id === crimeId);
+    if (idx < 0) return;
+    const left = this.enemies.filter((e) => e.alive && e.crimeId === crimeId).length;
+    if (left > 0) return;
+    const c = this.crimes[idx];
+    const reward = crimeRewards(c.level);
+    soundEngine.playUnlock();
+    this.callbacks.onCrimeStopped(c.template.title, reward.xp, reward.money);
+    this.removeCrime(idx, null);
+  }
+
+  private removeCrime(idx: number, _reason: null) {
+    const c = this.crimes[idx];
+    this.scene.remove(c.marker);
+    for (const e of this.enemies) {
+      if (e.crimeId === c.id && e.alive) {
+        e.alive = false;
+        if (e.telegraphRingMesh) this.scene.remove(e.telegraphRingMesh);
+        this.scene.remove(e.mesh);
+      }
+    }
+    this.crimes.splice(idx, 1);
+  }
+
+  private clearAllCrimes() {
+    for (let i = this.crimes.length - 1; i >= 0; i--) this.removeCrime(i, null);
+    this.crimeSpawnTimer = 4;
+  }
+
   private update(dt: number) {
     this.elapsedTime += dt;
 
@@ -1783,6 +2068,8 @@ export class GameEngine {
       this.updateEnemies(dt);
       this.updateProjectiles(dt);
       this.updateNearbyNpcAndDistrict();
+      this.updateReachObjectives();
+      this.updateCrimes(dt);
     }
 
     this.updateVfx(dt);
@@ -2148,6 +2435,11 @@ export class GameEngine {
       const dist = Math.hypot(dx, dz) || 0.01;
       const dirX = dx / dist;
       const dirZ = dz / dist;
+
+      if (e.idleBeyond && dist > e.idleBeyond) {
+        if (e.laserMesh) e.laserMesh.visible = false;
+        continue;
+      }
 
       // Face player
       e.mesh.rotation.y = Math.atan2(dirX, dirZ);
@@ -2692,6 +2984,26 @@ export class GameEngine {
       });
     }
 
+    // Street crimes
+    const crimeHud: HudSnapshot['crimes'] = [];
+    for (const c of this.crimes) {
+      const dx = c.x - this.playerPos.x;
+      const dz = c.z - this.playerPos.z;
+      const danger = dangerFor(c.level, this.progression.level);
+      radarBlips.push({ dx, dz, kind: 'crime', danger });
+      crimeHud.push({
+        id: c.id,
+        title: c.template.title,
+        level: c.level,
+        danger,
+        distance: Math.round(Math.hypot(dx, dz)),
+        active: c.active,
+        enemiesLeft: c.active ? this.enemies.filter((e) => e.alive && e.crimeId === c.id).length : 0,
+        timeLeft: c.timeLeft !== null ? Math.ceil(c.timeLeft) : null,
+      });
+    }
+    crimeHud.sort((a, b) => Number(b.active) - Number(a.active) || a.distance - b.distance);
+
     // Named NPCs with active story/side markers
     for (const npc of this.city.npcs) {
       if (npc.markerMode === 'none') continue;
@@ -2758,6 +3070,8 @@ export class GameEngine {
       },
       pointerLocked: this.pointerLocked,
       gameOver: this.gameOver,
+      crimes: crimeHud,
+      heroLevel: this.progression.level,
     };
 
     this.callbacks.onHudUpdate(snapshot);

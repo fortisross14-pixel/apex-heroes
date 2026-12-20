@@ -15,53 +15,32 @@ export const StoryIntroModal: React.FC<StoryIntroModalProps> = ({
 }) => {
   const [sceneIdx, setSceneIdx] = useState(0);
 
-  const originBeat =
-    profile.origin === 'street'
-      ? {
-          eyebrow: 'Origin · Street Catalyst',
-          heading: `${profile.name} Awakens`,
-          body: `You were delivering supplies across Old Brick Quarter when Vektor Syndicate’s stolen Genesis reactor ruptured overhead. The shockwave should have leveled the block—instead, your muscles absorbed the kinetic surge, turning an ordinary New Meridian local into something extraordinary.`,
-          accent: '#f59e0b',
-          icon: Flame,
-          tag: 'Bonus Power: Super Strength (Rank 1)',
-        }
-      : profile.origin === 'lab'
-        ? {
-            eyebrow: 'Origin · Genesis Lab Subject',
-            heading: `${profile.name} Breaks Free`,
-            body: `You volunteered for Dr. Aris Thorne’s cellular regeneration trials before Vektor Syndicate raided the facility and stole the Genesis Core. During last night’s containment breach, your bio-capacitor ignited—giving you raw meta-energy control and a narrow escape into Old Brick Quarter.`,
-            accent: '#38bdf8',
-            icon: Sparkles,
-            tag: 'Bonus Power: Meta Capacitor (Rank 1)',
-          }
-        : {
-            eyebrow: 'Origin · Vanguard Cadet',
-            heading: `${profile.name} Holds the Line`,
-            body: `As a Metro Defense cadet guarding the Midtown perimeter during last night’s Genesis blast, you dove in front of trapped commuters to shield them from the fallout. You walked out of the smoke unharmed—your cells hardened with meta-human resilience.`,
-            accent: '#10b981',
-            icon: Shield,
-            tag: 'Bonus Power: Resilience (Rank 1)',
-          };
-
+  const strainName =
+    profile.strain === 'stratos' ? 'Stratos' : profile.strain === 'solaris' ? 'Solaris' : 'Juggernaut';
   const scenes = [
     {
-      eyebrow: 'Prologue · Last Night in New Meridian',
-      heading: 'The Genesis Incident',
-      body: 'A rogue tech syndicate called Vektor hijacked Dr. Aris Thorne’s experimental Genesis Core in Midtown, triggering a sky-splitting energy surge across all five districts. By sunrise, Vektor crews flooded the streets to lock down the neighborhoods and hunt anyone awakened by the blast.',
+      eyebrow: 'The Genesis blast',
+      heading: 'The parcel was Genesis',
+      body: 'Vektor thugs grabbed for it. The canister burst in your hands and the whole block went white.',
       accent: '#38bdf8',
       icon: Sparkles,
-      tag: '5 Districts · 6 Story Chapters · Evolving Meta-Human Powers',
+      tag: `Your strain: ${strainName}`,
     },
-    originBeat,
     {
-      eyebrow: 'Prologue · Morning in Old Brick Quarter',
-      heading: 'Trouble at Bell’s Corner Market',
-      body: `Dawn breaks over sunlit Old Brick Quarter. No one is attacking you yet—for a moment, the block is quiet. Then you hear shouting just across the street outside Bell’s Corner Market. Shop owner Marcus Bell is waving toward you beside a golden marker.`,
+      eyebrow: 'Hours later',
+      heading: `${profile.name} wakes up`,
+      body: 'Marcus dragged you back to Old Brick Quarter. Your body hums. You feel strong. Too strong.',
       accent: '#f59e0b',
-      icon: Compass,
-      tag: touchMode
-        ? 'First Objective: Walk forward & tap Talk to Marcus Bell'
-        : 'First Objective: Walk forward & press [T] to speak with Marcus Bell',
+      icon: Flame,
+      tag: 'Talk to Marcus at the gold marker',
+    },
+    {
+      eyebrow: 'How to grow',
+      heading: 'Stop crime, get stronger',
+      body: 'Red beacons are street crimes. Stop them for XP. Story missions show a recommended level.',
+      accent: '#10b981',
+      icon: Shield,
+      tag: 'Grey Lv = easy · Yellow = fair · Orange = hard · Red = deadly',
     },
   ];
 
@@ -94,7 +73,7 @@ export const StoryIntroModal: React.FC<StoryIntroModalProps> = ({
             onClick={onComplete}
             className="text-xs font-semibold text-slate-400 hover:text-white transition-colors"
           >
-            Skip Prologue
+            Skip
           </button>
         </div>
 
@@ -133,7 +112,6 @@ export const StoryIntroModal: React.FC<StoryIntroModalProps> = ({
               />
             ))}
             <span className="ml-2 font-mono-num text-[11px] text-slate-400">
-              Scene {sceneIdx + 1} of {scenes.length}
             </span>
           </div>
         </div>
@@ -144,7 +122,7 @@ export const StoryIntroModal: React.FC<StoryIntroModalProps> = ({
             type="button"
             disabled={sceneIdx === 0}
             onClick={() => setSceneIdx((i) => Math.max(0, i - 1))}
-            className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-300 disabled:opacity-35 hover:bg-white/10 hover:text-white transition-colors"
+            className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-4 py-3 text-sm font-semibold text-slate-300 disabled:opacity-35 hover:bg-white/10 hover:text-white transition-colors"
           >
             <ChevronLeft className="h-4 w-4" />
             <span>Back</span>
@@ -154,19 +132,19 @@ export const StoryIntroModal: React.FC<StoryIntroModalProps> = ({
             <button
               type="button"
               onClick={() => setSceneIdx((i) => Math.min(scenes.length - 1, i + 1))}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-400 px-5 py-2.5 font-display text-xs font-bold text-slate-950 hover:bg-cyan-300 transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-400 px-6 py-3 font-display text-sm font-bold text-slate-950 hover:bg-cyan-300 transition-colors"
             >
-              <span>Next Scene</span>
+              <span>Next</span>
               <ChevronRight className="h-4 w-4" />
             </button>
           ) : (
             <button
               type="button"
               onClick={onComplete}
-              className="inline-flex items-center gap-2 rounded-lg bg-amber-400 px-5 py-2.5 font-display text-xs font-bold text-slate-950 hover:bg-amber-300 transition-colors"
+              className="inline-flex items-center gap-2 rounded-lg bg-amber-400 px-6 py-3 font-display text-sm font-bold text-slate-950 hover:bg-amber-300 transition-colors"
             >
               <Compass className="h-4 w-4" />
-              <span>Step Into Old Brick Quarter</span>
+              <span>Let’s go</span>
             </button>
           )}
         </div>

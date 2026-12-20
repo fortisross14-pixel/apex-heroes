@@ -60,7 +60,7 @@ export const TitleOverlay: React.FC<TitleOverlayProps> = ({
             }`}
           >
             <Sparkles className="h-4 w-4" />
-            <span>{hasSavedHero ? 'New Game · Create Hero' : 'Start New Game · Create Hero'}</span>
+            <span>{hasSavedHero ? 'New Game' : 'Start'}</span>
           </button>
         </div>
 

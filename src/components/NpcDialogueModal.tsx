@@ -210,7 +210,8 @@ export const NpcDialogueModal: React.FC<NpcDialogueModalProps> = ({
                 <div className="flex items-center gap-3 font-mono-num text-xs font-bold">
                   <span className="text-amber-300">+${contextualQuest.rewardMoney}</span>
                   <span className="text-sky-300">+{contextualQuest.rewardXp} XP</span>
-                  <span className="text-emerald-300">+{contextualQuest.rewardSkillPoints} SP</span>
+                  {contextualQuest.rewardSkillPoints > 0 && <span className="text-emerald-300">+{contextualQuest.rewardSkillPoints} SP</span>}
+                          <span className={progression.level < contextualQuest.recommendedLevel ? "font-bold text-rose-400" : "text-slate-300"}>Rec. Lv {contextualQuest.recommendedLevel}</span>
                 </div>
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-300">

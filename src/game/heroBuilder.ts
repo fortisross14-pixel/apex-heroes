@@ -100,7 +100,9 @@ export function buildHeroRig(
     cosmetics.aura === 'aura_cyan' && heroProfile.starterAccent
       ? heroProfile.starterAccent
       : aura.primaryColor;
-  const auraColor = new THREE.Color(effectiveAuraHex);
+  // Before the Genesis accident the hero is a regular courier: no glow
+  const powered = getRank(skillRanks, 'genesis_core') > 0;
+  const auraColor = new THREE.Color(powered ? effectiveAuraHex : '#475569');
   const fireColor = new THREE.Color('#f97316');
   const healColor = new THREE.Color('#10b981');
   const synergyColor = new THREE.Color('#a855f7');
@@ -147,7 +149,7 @@ export function buildHeroRig(
   const glowMat = new THREE.MeshStandardMaterial({
     color: auraColor,
     emissive: auraColor,
-    emissiveIntensity: 1.55 + Math.min(1.1, (capRank + conduitRank) * 0.2),
+    emissiveIntensity: powered ? 1.55 + Math.min(1.1, (capRank + conduitRank) * 0.2) : 0,
     roughness: 0.18,
     metalness: 0.22,
   });

@@ -22,9 +22,14 @@ Read only this file. Do batches in order; stop after each batch for review.
 ## Batch 1 — Hero (highest priority)
 | File | Description | Anims |
 |---|---|---|
-| hero/hero_slim.glb | Lean build, plain bodysuit | HERO |
+| hero/hero_slim.glb | Lean build | HERO |
 | hero/hero_athletic.glb | Medium build | HERO |
 | hero/hero_heavy.glb | Broad build | HERO |
+
+Each hero file holds two outfit meshes on the same skeleton; the game shows one:
+- `outfit_courier`: street clothes before the powers (hoodie, jeans, sneakers, courier bag, cap). Used in the opening scene.
+- `outfit_suit`: plain hero bodysuit (base for power attachments).
+Also add `carry` (walk holding a parcel) to the HERO set.
 
 Power attachments — static meshes, no animation, fitted to `hero_athletic`. Origin at the bone's pivot; the game parents them to that bone. Paired parts (hands, feet, shoulders, arms) = two nodes named `_l` and `_r` in one file:
 | File | Bone | Look |

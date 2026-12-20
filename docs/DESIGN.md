@@ -57,6 +57,13 @@ Built from parts, so the same city keeps giving fresh jobs:
 
 Crimes appear within ~150 m of you, 2–4 at a time, marked on the radar. Each takes 1–3 minutes. Bonuses: no civilians hurt, fast finish, no collateral.
 
+## 5b. Scene 0 — Last Delivery (built)
+You start as a regular courier with no powers: walk to Bell's Market, run to the plaza, punch two muggers, deliver a parcel to the Genesis Lab. The parcel is a Genesis canister; it bursts (white-out). The game stops and you choose:
+1. **Strain** (Juggernaut / Stratos / Solaris): your strain can reach Tiers III–IV; other branches stop at Tier II; synergies need your strain.
+2. **First power** (2 options per strain, e.g. Seismic Slam or Titan Strength).
+3. **Name and look.**
+Then three short cards and you wake in Old Brick Quarter. Street crimes switch on.
+
 ## 6. Main story (3 acts, ~3–4 h)
 **Premise.** The Genesis lab blast seeded powers in dozens of people. Director Voss's Vektor Syndicate hunts these "sparks" to harvest them. You are the first to wake.
 

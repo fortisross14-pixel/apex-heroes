@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
 import { CosmeticShopModal } from './components/CosmeticShopModal';
 import { GameHUD, StoryLeadInfo } from './components/GameHUD';
-import { HeroCreatorModal } from './components/HeroCreatorModal';
+import { OriginChoice, OriginModal } from './components/OriginModal';
 import { MissionsModal } from './components/MissionsModal';
 import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { SkillTreeModal } from './components/SkillTreeModal';
@@ -10,7 +10,8 @@ import { StoryIntroModal } from './components/StoryIntroModal';
 import { TitleOverlay } from './components/TitleOverlay';
 import { TouchControls } from './components/TouchControls';
 import { DISTRICTS } from './data/districts';
-import { getNextMainChapter } from './data/missions';
+import { getNextMainChapter, PROLOGUE_QUEST } from './data/missions';
+import { applyXp, canUpgrade, SAVE_VERSION, xpForLevel } from './game/progression';
 import { NPCS } from './data/npcs';
 import { SKILL_TREE } from './data/skills';
 import { GameEngine } from './game/GameEngine';
@@ -26,7 +27,7 @@ import {
   SkillId,
 } from './types/game';
 
-const SAVE_KEY = 'apex_genesis_save_v3';
+const SAVE_KEY = 'apex_genesis_save_v4';
 
 function detectInitialTouchDevice(): boolean {
   if (typeof window === 'undefined') return false;
@@ -39,7 +40,7 @@ function detectInitialTouchDevice(): boolean {
 }
 
 const DEFAULT_HERO_PROFILE: HeroProfile = {
-  name: 'Nova Vanguard',
+  name: 'Nova',
   origin: 'street',
   build: 'athletic',
   skinTone: '#e6b89c',
@@ -48,17 +49,15 @@ const DEFAULT_HERO_PROFILE: HeroProfile = {
 };
 
 function createFreshProgression(profile: HeroProfile = DEFAULT_HERO_PROFILE): PlayerProgression {
-  const starterSkills: Partial<Record<SkillId, number>> = { genesis_core: 1 };
-  if (profile.origin === 'street') starterSkills.jug_strength = 1;
-  else if (profile.origin === 'lab') starterSkills.str_capacitor = 1;
-  else if (profile.origin === 'vanguard') starterSkills.jug_resilience = 1;
+  // Scene 0: no powers yet. Genesis Core + starter power arrive after the accident.
+  const starterSkills: Partial<Record<SkillId, number>> = {};
 
   return {
     heroProfile: { ...profile },
     level: 1,
     xp: 0,
-    xpToNext: 120,
-    skillPoints: 2,
+    xpToNext: xpForLevel(1),
+    skillPoints: 0,
     money: 150,
     skillRanks: starterSkills,
     ownedCosmetics: ['suit_rookie', 'head_bare', 'back_none', 'aura_cyan'],
@@ -73,6 +72,9 @@ function createFreshProgression(profile: HeroProfile = DEFAULT_HERO_PROFILE): Pl
     visitedDistricts: ['brick_quarter'],
     totalDestroyedProps: 0,
     totalEnemiesDefeated: 0,
+    prologueDone: false,
+    saveVersion: SAVE_VERSION,
+    crimesStopped: 0,
   };
 }
 
@@ -81,12 +83,13 @@ function loadSavedProgression(): { prog: PlayerProgression; hasSave: boolean } {
     const raw = localStorage.getItem(SAVE_KEY);
     if (!raw) return { prog: createFreshProgression(), hasSave: false };
     const parsed = JSON.parse(raw) as Partial<PlayerProgression>;
+    if (parsed.saveVersion !== SAVE_VERSION) return { prog: createFreshProgression(), hasSave: false };
     const fresh = createFreshProgression(parsed.heroProfile ?? DEFAULT_HERO_PROFILE);
     const merged: PlayerProgression = {
       ...fresh,
       ...parsed,
       heroProfile: { ...DEFAULT_HERO_PROFILE, ...(parsed.heroProfile ?? {}) },
-      skillRanks: { genesis_core: 1, ...(parsed.skillRanks ?? {}) },
+      skillRanks: { ...(parsed.skillRanks ?? {}) },
       equippedCosmetics: { ...fresh.equippedCosmetics, ...(parsed.equippedCosmetics ?? {}) },
       ownedCosmetics: parsed.ownedCosmetics ?? fresh.ownedCosmetics,
       completedQuestIds: parsed.completedQuestIds ?? [],
@@ -127,6 +130,8 @@ const INITIAL_HUD: HudSnapshot = {
   },
   pointerLocked: false,
   gameOver: false,
+  crimes: [],
+  heroLevel: 1,
 };
 
 type ActiveModal = 'none' | 'skills' | 'shop' | 'missions' | 'npc';
@@ -145,7 +150,8 @@ export default function App() {
   const touchModeRef = useRef(touchMode);
   touchModeRef.current = touchMode;
 
-  const [screen, setScreen] = useState<'title' | 'creator' | 'intro' | 'playing'>('title');
+  const [screen, setScreen] = useState<'title' | 'origin' | 'intro' | 'playing'>('title');
+  const [flash, setFlash] = useState(false);
   const [activeModal, setActiveModal] = useState<ActiveModal>('none');
   const [activeNpcId, setActiveNpcId] = useState<string | null>(null);
   const [justCompletedTalkStep, setJustCompletedTalkStep] = useState(false);
@@ -204,25 +210,10 @@ export default function App() {
     (moneyDelta: number, xpDelta: number, spDelta = 0, propDelta = 0, enemyDelta = 0) => {
       let leveledUp = false;
       setProgression((prev) => {
-        let level = prev.level;
-        let xp = prev.xp + xpDelta;
-        let xpToNext = prev.xpToNext;
-        let skillPoints = prev.skillPoints + spDelta;
-
-        while (xp >= xpToNext) {
-          xp -= xpToNext;
-          level += 1;
-          skillPoints += 1;
-          xpToNext = Math.round(xpToNext * 1.32);
-          leveledUp = true;
-        }
-
+        const { next: leveled, levelsGained } = applyXp(prev, xpDelta, spDelta);
+        if (levelsGained > 0) leveledUp = true;
         const next: PlayerProgression = {
-          ...prev,
-          level,
-          xp,
-          xpToNext,
-          skillPoints,
+          ...leveled,
           money: prev.money + moneyDelta,
           totalDestroyedProps: prev.totalDestroyedProps + propDelta,
           totalEnemiesDefeated: prev.totalEnemiesDefeated + enemyDelta,
@@ -235,8 +226,8 @@ export default function App() {
         soundEngine.playUnlock();
         pushEvent(
           touchModeRef.current
-            ? 'LEVEL UP! +1 Skill Point — Tap Skills'
-            : 'LEVEL UP! +1 Skill Point — Press [K]',
+            ? 'LEVEL UP! +1 Power Point — tap Powers'
+            : 'LEVEL UP! +1 Power Point — press [K]',
           'skill',
         );
       }
@@ -257,6 +248,14 @@ export default function App() {
         }
       },
       onQuestComplete: (quest) => {
+        if (quest.id === 'prologue') {
+          // The Genesis accident: flash, shake, then choose who you become
+          engineRef.current?.playGenesisAccident();
+          setFlash(true);
+          window.setTimeout(() => setScreen('origin'), 1400);
+          window.setTimeout(() => setFlash(false), 2200);
+          return;
+        }
         setProgression((prev) => {
           const nextMain =
             quest.category === 'main' && quest.chapterNumber
@@ -266,23 +265,10 @@ export default function App() {
             ? prev.completedQuestIds
             : [...prev.completedQuestIds, quest.id];
 
-          let level = prev.level;
-          let xp = prev.xp + quest.rewardXp;
-          let xpToNext = prev.xpToNext;
-          let skillPoints = prev.skillPoints + quest.rewardSkillPoints;
-          while (xp >= xpToNext) {
-            xp -= xpToNext;
-            level += 1;
-            skillPoints += 1;
-            xpToNext = Math.round(xpToNext * 1.32);
-          }
+          const { next: leveled } = applyXp(prev, quest.rewardXp, quest.rewardSkillPoints);
 
           const next: PlayerProgression = {
-            ...prev,
-            level,
-            xp,
-            xpToNext,
-            skillPoints,
+            ...leveled,
             money: prev.money + quest.rewardMoney,
             completedMainChapters: nextMain,
             completedQuestIds,
@@ -292,7 +278,7 @@ export default function App() {
         });
 
         pushEvent(
-          `${quest.title} Complete! +$${quest.rewardMoney} · +${quest.rewardSkillPoints} SP`,
+          `${quest.title} complete! +${quest.rewardXp} XP${quest.rewardSkillPoints ? ` · +${quest.rewardSkillPoints} point` : ''}`,
           'mission',
         );
 
@@ -325,9 +311,15 @@ export default function App() {
       onToggleModal: (modal) => {
         setActiveModal((cur) => (cur === modal ? 'none' : modal));
       },
+      onCrimeStopped: (title, xp, money) => {
+        awardProgress(money, xp);
+        setProgression((prev) => ({ ...prev, crimesStopped: (prev.crimesStopped ?? 0) + 1 }));
+        pushEvent(`${title} stopped! +${xp} XP · +$${money}`, 'mission');
+      },
     });
 
     engineRef.current = engine;
+    if (import.meta.env.DEV) (window as unknown as { __engine: GameEngine }).__engine = engine;
     return () => {
       engine.dispose();
       engineRef.current = null;
@@ -340,8 +332,13 @@ export default function App() {
     engineRef.current?.setPaused(shouldPause);
   }, [screen, activeModal]);
 
+  // Street crimes run once the hero has powers
+  useEffect(() => {
+    engineRef.current?.setCrimesEnabled(screen === 'playing' && progression.prologueDone);
+  }, [screen, progression.prologueDone]);
+
   // Keep golden 3D story beacon & radar guided to the next Main Story NPC whenever between quests
-  const nextMainChapter = getNextMainChapter(progression);
+  const nextMainChapter = progression.prologueDone ? getNextMainChapter(progression) : null;
   const nextMainNpc = nextMainChapter
     ? NPCS.find((n) => n.id === nextMainChapter.giverNpcId) ?? null
     : null;
@@ -369,36 +366,28 @@ export default function App() {
 
   // ================= UI ACTION HANDLERS =================
 
+  const startPrologue = (prog: PlayerProgression) => {
+    setScreen('playing');
+    engineRef.current?.syncProgression(prog, true);
+    engineRef.current?.resetHeroPositionForNewGame();
+    engineRef.current?.startQuest(PROLOGUE_QUEST, 0);
+    lockPointerIfDesktop();
+  };
+
   const handleContinueGame = () => {
     soundEngine.unlock();
+    if (!progression.prologueDone) {
+      startPrologue(progression);
+      return;
+    }
     setScreen('playing');
     engineRef.current?.syncProgression(progression, true);
     lockPointerIfDesktop();
-    if (progression.completedMainChapters === 0 && !hud.activeQuest) {
-      soundEngine.playCommsChirp();
-      pushComms({
-        speaker: 'Marcus Bell',
-        role: 'Bell’s Corner Market · Old Brick Quarter',
-        text: touchMode
-          ? 'Hey! Vektor thugs are outside my corner market right down the street—follow the gold marker and tap Talk to Marcus!'
-          : 'Hey! Vektor thugs are outside my corner market right down the street—follow the gold marker and press [T] to talk to me!',
-        accent: '#f59e0b',
-      });
-    }
   };
 
-  const handleOpenCreator = () => {
+  const handleNewGame = () => {
     soundEngine.unlock();
-    setScreen('creator');
-  };
-
-  const handleCreatorPreview = (profile: HeroProfile) => {
-    const previewProg = createFreshProgression(profile);
-    engineRef.current?.syncProgression(previewProg, true);
-  };
-
-  const handleConfirmNewHero = (profile: HeroProfile) => {
-    const fresh = createFreshProgression(profile);
+    const fresh = createFreshProgression(DEFAULT_HERO_PROFILE);
     setProgression(fresh);
     setHasSavedHero(true);
     try {
@@ -406,9 +395,31 @@ export default function App() {
     } catch {
       // Ignore storage errors
     }
-    engineRef.current?.syncProgression(fresh, true);
+    startPrologue(fresh);
+  };
+
+  const buildAwakenedProgression = (prev: PlayerProgression, choice: OriginChoice): PlayerProgression => ({
+    ...prev,
+    heroProfile: { ...choice.profile },
+    skillRanks: { genesis_core: 1, [choice.starterPower]: 1 },
+    skillPoints: 1,
+    prologueDone: true,
+  });
+
+  const handleOriginPreview = (choice: OriginChoice) => {
+    engineRef.current?.syncProgression(buildAwakenedProgression(progressionRef.current, choice), true);
+  };
+
+  const handleOriginConfirm = (choice: OriginChoice) => {
+    const next = buildAwakenedProgression(progressionRef.current, choice);
+    setProgression(next);
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage errors
+    }
+    engineRef.current?.syncProgression(next, true);
     engineRef.current?.resetHeroPositionForNewGame();
-    // Play the 3-scene RPG Story Prologue before stepping into Old Brick Quarter
     setScreen('intro');
   };
 
@@ -419,18 +430,10 @@ export default function App() {
     soundEngine.playCommsChirp();
     pushComms({
       speaker: 'Marcus Bell',
-      role: 'Owner, Bell’s Corner Market',
-      text: touchMode
-        ? `${progression.heroProfile.name}! Over here by Bell’s Market! Walk straight ahead to the gold marker and tap Talk!`
-        : `${progression.heroProfile.name}! Over here outside Bell’s Market! Walk straight ahead to the gold marker and press [T] to talk!`,
+      role: 'Bell’s Corner Market',
+      text: `${progression.heroProfile.name}, you’re awake! Come see me at the gold marker.`,
       accent: '#f59e0b',
     });
-    pushEvent(
-      touchMode
-        ? 'Prologue Active · Speak with Marcus Bell ahead'
-        : 'Prologue Active · Walk ahead & press [T] to talk to Marcus Bell',
-      'mission',
-    );
   };
 
   const handleUpgradeSkill = (skillId: SkillId) => {
@@ -438,12 +441,7 @@ export default function App() {
     if (!node) return;
     setProgression((prev) => {
       const curRank = prev.skillRanks[skillId] ?? 0;
-      if (curRank >= node.maxRank) return prev;
-      if (prev.skillPoints < node.costPerRank) return prev;
-      const prereqsOk = node.requires.every(
-        (req) => (prev.skillRanks[req.id] ?? 0) >= req.minRank,
-      );
-      if (!prereqsOk) return prev;
+      if (!canUpgrade(node, prev)) return prev;
 
       const next: PlayerProgression = {
         ...prev,
@@ -526,22 +524,21 @@ export default function App() {
           savedProgression={progression}
           touchMode={touchMode}
           onContinue={handleContinueGame}
-          onNewGame={handleOpenCreator}
+          onNewGame={handleNewGame}
         />
       )}
 
-      {/* Live 3D Hero Creator */}
-      {screen === 'creator' && (
-        <HeroCreatorModal
-          initialProfile={DEFAULT_HERO_PROFILE}
-          onPreviewChange={handleCreatorPreview}
-          onConfirmNewHero={handleConfirmNewHero}
-          onBack={() => {
-            engineRef.current?.syncProgression(progression, true);
-            setScreen('title');
-          }}
+      {/* Genesis awakening: strain, first power, name & look */}
+      {screen === 'origin' && (
+        <OriginModal
+          initialProfile={progression.heroProfile}
+          onPreviewChange={handleOriginPreview}
+          onConfirm={handleOriginConfirm}
         />
       )}
+
+      {/* White-out flash for the Genesis accident */}
+      {flash && <div className="genesis-flash pointer-events-none fixed inset-0 z-50 bg-white" />}
 
       {/* 3-Scene RPG Story Prologue */}
       {screen === 'intro' && (

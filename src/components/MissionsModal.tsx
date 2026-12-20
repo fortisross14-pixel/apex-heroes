@@ -144,7 +144,8 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                         <div className="flex gap-2.5 font-mono-num text-xs font-bold">
                           <span className="text-amber-300">+${q.rewardMoney}</span>
                           <span className="text-sky-300">+{q.rewardXp} XP</span>
-                          <span className="text-emerald-300">+{q.rewardSkillPoints} SP</span>
+                          {q.rewardSkillPoints > 0 && <span className="text-emerald-300">+{q.rewardSkillPoints} SP</span>}
+                          <span className={progression.level < q.recommendedLevel ? "font-bold text-rose-400" : "text-slate-300"}>Rec. Lv {q.recommendedLevel}</span>
                         </div>
 
                         {isDone ? (
@@ -218,7 +219,8 @@ export const MissionsModal: React.FC<MissionsModalProps> = ({
                           <div className="flex gap-2.5 font-mono-num text-xs font-bold">
                             <span className="text-amber-300">+${q.rewardMoney}</span>
                             <span className="text-sky-300">+{q.rewardXp} XP</span>
-                            <span className="text-emerald-300">+{q.rewardSkillPoints} SP</span>
+                            {q.rewardSkillPoints > 0 && <span className="text-emerald-300">+{q.rewardSkillPoints} SP</span>}
+                          <span className={progression.level < q.recommendedLevel ? "font-bold text-rose-400" : "text-slate-300"}>Rec. Lv {q.recommendedLevel}</span>
                           </div>
                           {isActive ? (
                             <span className="text-xs font-bold text-cyan-300">Active Contract</span>

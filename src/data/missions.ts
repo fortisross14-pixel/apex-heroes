@@ -1,5 +1,85 @@
 import { PlayerProgression, QuestDefinition } from '../types/game';
 
+/**
+ * Scene 0: you are still a regular courier. Learn to move, run and fight,
+ * then the Genesis accident at the lab gives you your powers.
+ */
+export const PROLOGUE_QUEST: QuestDefinition = {
+  id: 'prologue',
+  category: 'main',
+  title: 'Prologue · Last Delivery',
+  district: 'brick_quarter',
+  giverNpcId: 'npc_marcus',
+  unlockAfterMainChapter: 0,
+  summary: 'One more delivery before your shift ends.',
+  npcDialogue: [],
+  npcCompleteDialogue: '',
+  isRepeatable: false,
+  recommendedLevel: 1,
+  rewardMoney: 0,
+  rewardXp: 0,
+  rewardSkillPoints: 0,
+  steps: [
+    {
+      id: 'pro_step1',
+      title: 'Pick up the package',
+      instruction: 'Walk to the gold marker at Bell’s Market.',
+      district: 'brick_quarter',
+      waypoint: { x: -18, z: 25 },
+      commsOnStart: {
+        speaker: 'Dispatch',
+        role: 'Swift Couriers',
+        text: 'Last job of the day! Grab the parcel at Bell’s Market. Left stick to walk, drag right side to look.',
+        accent: '#f59e0b',
+      },
+      objectives: [{ id: 'pro_reach1', label: 'Reach Bell’s Market', targetKind: 'reach', required: 1 }],
+    },
+    {
+      id: 'pro_step2',
+      title: 'You’re late — run!',
+      instruction: 'Hurry to the plaza. Push the stick all the way to run, tap Dash for a burst.',
+      district: 'brick_quarter',
+      waypoint: { x: -22, z: 12 },
+      commsOnStart: {
+        speaker: 'Marcus Bell',
+        role: 'Bell’s Corner Market',
+        text: 'Parcel’s for the Genesis Lab in Midtown. Better run, they close soon!',
+        accent: '#f59e0b',
+      },
+      objectives: [{ id: 'pro_reach2', label: 'Reach the plaza', targetKind: 'reach', required: 1 }],
+    },
+    {
+      id: 'pro_step3',
+      title: 'Mugging!',
+      instruction: 'Two thugs are robbing a commuter. Punch them with Attack, Dash to dodge.',
+      district: 'midtown',
+      waypoint: { x: -18, z: 0 },
+      commsOnStart: {
+        speaker: 'Commuter',
+        role: 'Bystander',
+        text: 'Help! They took my bag!',
+        accent: '#ef4444',
+      },
+      objectives: [{ id: 'pro_thugs', label: 'Stop the muggers', targetKind: 'brawler', required: 2 }],
+      spawnPlan: { brawlers: 2 },
+    },
+    {
+      id: 'pro_step4',
+      title: 'Deliver to the Genesis Lab',
+      instruction: 'Bring the parcel to Dr. Thorne’s lab.',
+      district: 'midtown',
+      waypoint: { x: -20, z: -15 },
+      commsOnStart: {
+        speaker: 'Dispatch',
+        role: 'Swift Couriers',
+        text: 'Nice moves, hero. Now drop that parcel at the lab before they lock up.',
+        accent: '#f59e0b',
+      },
+      objectives: [{ id: 'pro_reach4', label: 'Reach the Genesis Lab', targetKind: 'reach', required: 1 }],
+    },
+  ],
+};
+
 export const QUESTS: QuestDefinition[] = [
   // =========================================================================
   // MAIN STORY CAMPAIGN (6 SEQUENTIAL CHAPTERS · ~35-45 MIN CORE ARC)
@@ -35,10 +115,11 @@ export const QUESTS: QuestDefinition[] = [
     ],
     npcCompleteDialogue:
       'You actually sent them packing! Wait—one of their brawlers dropped an encrypted shipping manifest stamped for Harborfront. Show it to Captain Vance across the plaza.',
+    recommendedLevel: 1,
     isRepeatable: false,
     rewardMoney: 260,
-    rewardXp: 130,
-    rewardSkillPoints: 2,
+    rewardXp: 80,
+    rewardSkillPoints: 1,
     steps: [
       {
         id: 'ch1_step1',
@@ -124,10 +205,11 @@ export const QUESTS: QuestDefinition[] = [
     ],
     npcCompleteDialogue:
       'Captain Sledge is in custody! His comm-rig was pinging a rooftop relay network in Midtown. Dr. Aris Thorne wants to see you right away.',
+    recommendedLevel: 4,
     isRepeatable: false,
     rewardMoney: 420,
-    rewardXp: 230,
-    rewardSkillPoints: 2,
+    rewardXp: 220,
+    rewardSkillPoints: 1,
     steps: [
       {
         id: 'ch2_step1',
@@ -200,10 +282,11 @@ export const QUESTS: QuestDefinition[] = [
     requiresAntiAirTip: true,
     npcCompleteDialogue:
       'The Midtown jammer grid just collapsed! Better yet, I traced Voss’s main power feed straight east into the Industrial Rail Yard.',
+    recommendedLevel: 8,
     isRepeatable: false,
     rewardMoney: 580,
-    rewardXp: 320,
-    rewardSkillPoints: 2,
+    rewardXp: 420,
+    rewardSkillPoints: 1,
     steps: [
       {
         id: 'ch3_step1',
@@ -275,10 +358,11 @@ export const QUESTS: QuestDefinition[] = [
     ],
     npcCompleteDialogue:
       'Transit power is stabilizing! Wait—Capt. Vance is screaming over emergency bands. Vektor just launched an all-out assault on Meridian Green!',
+    recommendedLevel: 12,
     isRepeatable: false,
     rewardMoney: 760,
-    rewardXp: 440,
-    rewardSkillPoints: 2,
+    rewardXp: 700,
+    rewardSkillPoints: 1,
     steps: [
       {
         id: 'ch4_step1',
@@ -344,10 +428,11 @@ export const QUESTS: QuestDefinition[] = [
     ],
     npcCompleteDialogue:
       'The park is safe! Dr. Thorne just pinpointed Director Voss himself—he’s suiting up in an Apex Prime exo-rig at Financial Spire Plaza. This ends tonight.',
+    recommendedLevel: 16,
     isRepeatable: false,
     rewardMoney: 920,
-    rewardXp: 520,
-    rewardSkillPoints: 2,
+    rewardXp: 1000,
+    rewardSkillPoints: 1,
     steps: [
       {
         id: 'ch5_step1',
@@ -419,10 +504,11 @@ export const QUESTS: QuestDefinition[] = [
     ],
     npcCompleteDialogue:
       'You did it! Director Voss is defeated and the Genesis core is stabilized. New Meridian owes you everything—enjoy the city, finish any side contracts, and master every branch of your powers!',
+    recommendedLevel: 20,
     isRepeatable: false,
     rewardMoney: 1600,
-    rewardXp: 900,
-    rewardSkillPoints: 3,
+    rewardXp: 1500,
+    rewardSkillPoints: 2,
     steps: [
       {
         id: 'ch6_step1',
@@ -462,10 +548,11 @@ export const QUESTS: QuestDefinition[] = [
     ],
     npcCompleteDialogue:
       'Lifesaver as always! Here is your cash reward—go grab yourself a sharp new suit at the Armory.',
+    recommendedLevel: 2,
     isRepeatable: true,
     rewardMoney: 300,
-    rewardXp: 160,
-    rewardSkillPoints: 1,
+    rewardXp: 90,
+    rewardSkillPoints: 0,
     steps: [
       {
         id: 's1_step1',
@@ -497,10 +584,11 @@ export const QUESTS: QuestDefinition[] = [
     ],
     npcCompleteDialogue:
       'Clean sweep! Harbor Authority authorized a full hazard bonus for you.',
+    recommendedLevel: 7,
     isRepeatable: true,
     rewardMoney: 380,
-    rewardXp: 210,
-    rewardSkillPoints: 1,
+    rewardXp: 190,
+    rewardSkillPoints: 0,
     steps: [
       {
         id: 's2_step1',
@@ -533,10 +621,11 @@ export const QUESTS: QuestDefinition[] = [
     ],
     npcCompleteDialogue:
       'Midtown avenues are clear. Citizens can breathe easy again.',
+    recommendedLevel: 16,
     isRepeatable: true,
     rewardMoney: 440,
-    rewardXp: 250,
-    rewardSkillPoints: 1,
+    rewardXp: 370,
+    rewardSkillPoints: 0,
     steps: [
       {
         id: 's3_step1',
@@ -568,10 +657,11 @@ export const QUESTS: QuestDefinition[] = [
     ],
     npcCompleteDialogue:
       'Voltage is back to 100%! Transit Authority wired your reward right over.',
+    recommendedLevel: 11,
     isRepeatable: true,
     rewardMoney: 520,
-    rewardXp: 290,
-    rewardSkillPoints: 1,
+    rewardXp: 270,
+    rewardSkillPoints: 0,
     steps: [
       {
         id: 's4_step1',
@@ -603,10 +693,11 @@ export const QUESTS: QuestDefinition[] = [
     ],
     npcCompleteDialogue:
       'Spectacular combat data! That grant money is all yours.',
+    recommendedLevel: 4,
     isRepeatable: true,
     rewardMoney: 620,
-    rewardXp: 350,
-    rewardSkillPoints: 1,
+    rewardXp: 130,
+    rewardSkillPoints: 0,
     steps: [
       {
         id: 's5_step1',
@@ -637,10 +728,11 @@ export const QUESTS: QuestDefinition[] = [
     ],
     npcCompleteDialogue:
       'Nobody messes with New Meridian on your watch! Come back anytime if you want another patrol.',
+    recommendedLevel: 7,
     isRepeatable: true,
     rewardMoney: 740,
-    rewardXp: 420,
-    rewardSkillPoints: 1,
+    rewardXp: 190,
+    rewardSkillPoints: 0,
     steps: [
       {
         id: 's6_step1',
@@ -688,6 +780,7 @@ export function getContextualQuestForNpc(
   prog: PlayerProgression,
   activeQuestId: string | null,
 ): QuestDefinition | null {
+  if (!prog.prologueDone) return null;
   const nextMain = getNextMainChapter(prog);
   if (nextMain && nextMain.giverNpcId === npcId && activeQuestId !== nextMain.id) {
     return nextMain;

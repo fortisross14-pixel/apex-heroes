@@ -19,6 +19,7 @@ import {
   Wind,
   Zap,
 } from 'lucide-react';
+import { DANGER_COLORS } from '../game/crimes';
 import {
   CommsMessage,
   DistrictInfo,
@@ -79,6 +80,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
   const energyPct = Math.max(0, Math.min(100, (hud.energy / Math.max(1, hud.maxEnergy)) * 100));
+  const showCrimeInstead = touchMode && Boolean(hud.crimes[0]?.active);
   const xpPct = Math.max(0, Math.min(100, (progression.xp / Math.max(1, progression.xpToNext)) * 100));
 
   const waypointDistance = hud.activeQuest
@@ -394,7 +396,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             >
               {districtBanner.name}
             </div>
-            <div className="hidden text-[11px] text-slate-300 sm:block">{districtBanner.tagline}</div>
+            <div className="text-[11px] font-semibold text-slate-300">
+              {districtBanner.kindLabel} · Lv {districtBanner.minLevel}–{districtBanner.maxLevel}
+            </div>
+            {progression.level < districtBanner.minLevel && (
+              <div className="mt-0.5 text-[11px] font-bold text-rose-400">
+                {districtBanner.minLevel - progression.level >= 4 ? '☠ Deadly for you' : '⚠ Tough for you'}
+              </div>
+            )}
           </div>
         )}
 
@@ -439,6 +448,15 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             const px = radarCenter + Math.cos(angle) * clampedDist;
             const py = radarCenter + Math.sin(angle) * clampedDist;
 
+            if (blip.kind === 'crime') {
+              return (
+                <span
+                  key={idx}
+                  style={{ left: `${px}px`, top: `${py}px`, backgroundColor: DANGER_COLORS[blip.danger ?? 'fair'] }}
+                  className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-black/60"
+                />
+              );
+            }
             const dotClass =
               blip.kind === 'boss'
                 ? 'h-2.5 w-2.5 bg-amber-400 border border-rose-500'
@@ -465,6 +483,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
 
         {/* Active Multi-Step Quest Card (Tap header to collapse on phones) */}
+        {!showCrimeInstead && (
         <div className="w-44 rounded-xl border border-white/15 bg-[#090e1a]/90 p-2.5 shadow-xl sm:w-72 sm:p-3.5">
           {hud.activeQuest && !hud.activeQuest.completed ? (
             <>
@@ -529,9 +548,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <div className="mt-0.5 truncate font-display text-xs font-bold text-white sm:text-sm">
                 Speak with {storyLead.npcName}
               </div>
-              <div className="mt-0.5 truncate text-[10px] text-slate-300 sm:text-[11px]">
-                {storyLead.districtName} · Follow gold beacon
-              </div>
+              {!touchMode && (
+                <div className="mt-0.5 truncate text-[10px] text-slate-300 sm:text-[11px]">
+                  {storyLead.districtName} · Follow gold beacon
+                </div>
+              )}
             </button>
           ) : (
             <button
@@ -553,6 +574,32 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </button>
           )}
         </div>
+        )}
+
+        {/* Nearest / active street crime (phones: only while in progress, replacing the quest card) */}
+        {hud.crimes.length > 0 && (!touchMode || showCrimeInstead) && (() => {
+          const c = hud.crimes[0];
+          const color = DANGER_COLORS[c.danger];
+          return (
+            <div
+              className="w-44 rounded-xl border-2 bg-[#090e1a]/90 px-2.5 py-2 shadow-xl sm:w-72"
+              style={{ borderColor: `${color}aa` }}
+            >
+              <div className="flex items-center justify-between gap-1">
+                <span className="truncate text-[10px] font-bold uppercase tracking-wider" style={{ color }}>
+                  Lv {c.level} · {c.active ? 'In progress' : 'Nearby'}
+                </span>
+                <span className="font-mono-num text-[10px] font-bold text-cyan-300">
+                  {c.active && c.timeLeft !== null ? `${c.timeLeft}s` : `${c.distance}m`}
+                </span>
+              </div>
+              <div className="truncate font-display text-xs font-bold text-white sm:text-sm">{c.title}</div>
+              {c.active && (
+                <div className="text-[10px] text-slate-300 sm:text-xs">{c.enemiesLeft} left</div>
+              )}
+            </div>
+          );
+        })()}
 
         {/* Transient Reward / Event Notices */}
         <div className="flex flex-col items-end gap-1">
@@ -708,17 +755,26 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {hud.gameOver && (
         <div className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <div className="w-full max-w-md rounded-xl border border-rose-500/40 bg-[#0b111e] p-6 text-center shadow-2xl">
-            <h2 className="font-display text-2xl font-extrabold text-white">Hero Incapacitated</h2>
-            <p className="mt-2 text-sm text-slate-300">
-              Vektor Syndicate overwhelmed you — upgrade Resilience, Hulk Recovery, or Primal Mending in the Evolution Web to come back stronger.
-            </p>
+            <h2 className="font-display text-2xl font-extrabold text-white">Knocked out</h2>
+            {hud.activeQuest && hud.activeQuest.recommendedLevel > progression.level ? (
+              <>
+                <p className="mt-3 font-display text-4xl font-extrabold text-rose-400">
+                  Lv {progression.level} <span className="text-slate-500">/</span> {hud.activeQuest.recommendedLevel}
+                </p>
+                <p className="mt-2 text-sm text-slate-300">
+                  Too strong for you. Stop street crimes to level up, then try again.
+                </p>
+              </>
+            ) : (
+              <p className="mt-2 text-sm text-slate-300">Spend your points on Powers and get back out there.</p>
+            )}
             <button
               type="button"
               onClick={onRespawn}
               className="mt-5 inline-flex items-center gap-2 rounded-lg bg-cyan-400 px-6 py-3 font-display text-sm font-bold text-slate-950 hover:bg-cyan-300"
             >
               <RotateCcw className="h-4 w-4" />
-              <span>Revive in Old Brick Quarter</span>
+              <span>Get back up</span>
             </button>
           </div>
         </div>

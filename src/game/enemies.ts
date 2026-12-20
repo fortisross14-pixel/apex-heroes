@@ -5,6 +5,12 @@ export type BossTelegraphKind = 'slam' | 'beam' | 'barrage' | null;
 
 export interface EnemyEntity {
   id: number;
+  /** Enemy level (scales HP, damage and XP) */
+  level: number;
+  /** Set when spawned by a street crime */
+  crimeId?: number;
+  /** AI stays idle while the hero is farther than this */
+  idleBeyond?: number;
   kind: EnemyKind;
   name: string;
   bossTitle?: string;
@@ -646,6 +652,7 @@ export function createEnemyEntity(kind: EnemyKind, x: number, z: number): EnemyE
 
   return {
     id: nextEnemyId++,
+    level: 1,
     kind,
     name,
     bossTitle,

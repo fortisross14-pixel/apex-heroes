@@ -41,6 +41,8 @@ export interface SkillNode {
   y: number;
   isCapstone?: boolean;
   isSynergy?: boolean;
+  /** Power tier 1-4; higher tiers open with story chapters + hero level */
+  tier: 1 | 2 | 3 | 4;
 }
 
 export type CosmeticSlot = 'suit' | 'headgear' | 'backgear' | 'aura';
@@ -67,6 +69,8 @@ export interface HeroProfile {
   skinTone: string;
   hairColor: string;
   starterAccent: string;
+  /** Genesis strain chosen after the accident: the only branch that can reach tiers III-IV */
+  strain?: 'juggernaut' | 'stratos' | 'solaris';
 }
 
 export type DistrictId =
@@ -81,6 +85,10 @@ export interface DistrictInfo {
   name: string;
   tagline: string;
   accentHex: string;
+  /** Crime/enemy level range in this district */
+  minLevel: number;
+  maxLevel: number;
+  kindLabel: string;
 }
 
 export type MissionCategory = 'main' | 'secondary';
@@ -102,7 +110,8 @@ export type QuestTargetKind =
   | 'relay'
   | 'vehicle'
   | 'pylon'
-  | 'talk_npc';
+  | 'talk_npc'
+  | 'reach';
 
 export interface QuestObjectiveDef {
   id: string;
@@ -161,6 +170,8 @@ export interface QuestDefinition {
   requiresAntiAirTip?: boolean;
   npcCompleteDialogue: string;
   isRepeatable: boolean;
+  /** Enemies in this quest spawn at this level; below it the hero will likely lose */
+  recommendedLevel: number;
   rewardMoney: number;
   rewardXp: number;
   rewardSkillPoints: number;
@@ -179,6 +190,7 @@ export interface ActiveQuestState {
   waypoint: { x: number; z: number };
   objectives: QuestObjectiveState[];
   completed: boolean;
+  recommendedLevel: number;
 }
 
 export interface NpcDefinition {
@@ -225,6 +237,11 @@ export interface PlayerProgression {
   skillRanks: SkillRanks;
   ownedCosmetics: string[];
   equippedCosmetics: EquippedCosmetics;
+  /** Scene 0 (pre-powers tutorial + Genesis accident) finished */
+  prologueDone: boolean;
+  /** Save format version */
+  saveVersion: number;
+  crimesStopped: number;
   /** Number of main story chapters completed (0..6) */
   completedMainChapters: number;
   completedQuestIds: string[];
@@ -243,7 +260,8 @@ export interface AbilityCooldownInfo {
 export interface RadarBlip {
   dx: number;
   dz: number;
-  kind: 'enemy' | 'boss' | 'objective' | 'npc_main' | 'npc_side';
+  kind: 'enemy' | 'boss' | 'objective' | 'npc_main' | 'npc_side' | 'crime';
+  danger?: CrimeDanger;
 }
 
 export interface BossHudState {
@@ -280,6 +298,19 @@ export interface FloatingEventNotice {
   tone: 'cash' | 'xp' | 'skill' | 'mission' | 'alert';
 }
 
+export type CrimeDanger = 'easy' | 'fair' | 'hard' | 'deadly';
+
+export interface CrimeHudInfo {
+  id: number;
+  title: string;
+  level: number;
+  danger: CrimeDanger;
+  distance: number;
+  active: boolean;
+  enemiesLeft: number;
+  timeLeft: number | null;
+}
+
 export interface HudSnapshot {
   hp: number;
   maxHp: number;
@@ -309,4 +340,6 @@ export interface HudSnapshot {
   };
   pointerLocked: boolean;
   gameOver: boolean;
+  crimes: CrimeHudInfo[];
+  heroLevel: number;
 }

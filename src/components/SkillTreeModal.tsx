@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ArrowUpRight, Check, Lock, Sparkles, X } from 'lucide-react';
 import { ARCHETYPE_META, SKILL_TREE } from '../data/skills';
+import { canUpgrade, lockReason, nextUnlockHint, TIER_RULES } from '../game/progression';
 import { PlayerProgression, SkillArchetype, SkillId, SkillNode } from '../types/game';
 
 interface SkillTreeModalProps {
@@ -33,17 +34,18 @@ export const SkillTreeModal: React.FC<SkillTreeModalProps> = ({
 
   const getRank = (id: SkillId) => progression.skillRanks[id] ?? 0;
 
-  const isPrereqMet = (node: SkillNode) =>
-    node.requires.every((req) => getRank(req.id) >= req.minRank);
+  // "Open" = only points stand in the way (tier, strain and prerequisites are met)
+  const isPrereqMet = (node: SkillNode) => {
+    const reason = lockReason(node, progression);
+    return reason === null || reason === 'Maxed' || /^Needs \d+ points?$/.test(reason);
+  };
 
   const selectedNode = nodeMap.get(selectedId) ?? SKILL_TREE[0];
   const selectedRank = getRank(selectedNode.id);
   const selectedPrereqMet = isPrereqMet(selectedNode);
   const selectedMaxed = selectedRank >= selectedNode.maxRank;
-  const canUpgradeSelected =
-    selectedPrereqMet &&
-    !selectedMaxed &&
-    progression.skillPoints >= selectedNode.costPerRank;
+  const canUpgradeSelected = canUpgrade(selectedNode, progression);
+  const selectedLock = lockReason(selectedNode, progression);
 
   const branchTotals = useMemo(() => {
     let jug = 0;
@@ -69,14 +71,10 @@ export const SkillTreeModal: React.FC<SkillTreeModalProps> = ({
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-2 sm:p-4 lg:p-6">
       <div className="flex h-[94dvh] w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-white/15 bg-[#0b111e] shadow-2xl lg:h-[90dvh]">
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3 sm:px-6 sm:py-4">
+        <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-2 sm:px-6 sm:py-3">
           <div className="min-w-0">
-            <h2 className="truncate font-display text-lg font-bold text-white sm:text-xl">
-              Meta-Human Evolution Web
-            </h2>
-            <p className="mt-0.5 hidden text-xs text-slate-400 sm:block">
-              Branch outward from Genesis Spark into Juggernaut, Stratos &amp; Solaris — bridge archetypes for hybrid Synergies.
-            </p>
+            <h2 className="truncate font-display text-lg font-bold text-white sm:text-xl">Powers</h2>
+            <p className="mt-0.5 truncate text-[11px] text-slate-400">Next: {nextUnlockHint(progression)}</p>
           </div>
           <div className="flex shrink-0 items-center gap-3 sm:gap-5">
             <div className="hidden items-center gap-4 text-xs md:flex">
@@ -95,7 +93,7 @@ export const SkillTreeModal: React.FC<SkillTreeModalProps> = ({
             </div>
             <div className="rounded-lg border border-cyan-400/40 bg-cyan-950/30 px-3 py-1 text-right sm:px-3.5 sm:py-1.5">
               <div className="text-[9px] font-semibold uppercase tracking-wider text-cyan-300 sm:text-[10px]">
-                SP
+                Points
               </div>
               <div className="font-mono-num text-base font-bold leading-none text-white sm:text-lg">
                 {progression.skillPoints}
@@ -136,6 +134,7 @@ export const SkillTreeModal: React.FC<SkillTreeModalProps> = ({
                   }`}
                 >
                   {b.label}
+                  {progression.heroProfile.strain === b.id ? ' ★' : ''}
                 </button>
               ))}
           </div>
@@ -149,7 +148,7 @@ export const SkillTreeModal: React.FC<SkillTreeModalProps> = ({
         </div>
 
         {/* Main Content */}
-        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
           {/* Phone Branch List Mode (fast thumb navigation on Android) */}
           {mobileView === 'list' && (
             <div className="flex-1 space-y-2.5 overflow-y-auto bg-[#070b13] p-3 lg:hidden">
@@ -208,10 +207,10 @@ export const SkillTreeModal: React.FC<SkillTreeModalProps> = ({
                         <Check className="h-4 w-4 text-emerald-400" />
                       ) : canAfford ? (
                         <span className="rounded bg-cyan-400 px-2 py-0.5 text-[10px] font-extrabold text-slate-950">
-                          {node.costPerRank} SP
+                          {node.costPerRank} pt
                         </span>
                       ) : (
-                        <span className="text-[10px] text-slate-500">{node.costPerRank} SP</span>
+                        <span className="text-[10px] text-slate-500">{node.costPerRank} pt</span>
                       )}
                     </div>
                   </button>
@@ -375,7 +374,7 @@ export const SkillTreeModal: React.FC<SkillTreeModalProps> = ({
           </div>
 
           {/* Right/Bottom Node Inspector Panel */}
-          <div className="flex w-full shrink-0 flex-col justify-between border-t border-white/10 bg-[#0d1424] p-4 sm:p-5 lg:w-88 lg:border-l lg:border-t-0 lg:p-6">
+          <div className="flex w-full shrink-0 flex-col justify-between overflow-y-auto border-t border-white/10 bg-[#0d1424] p-4 sm:w-80 sm:border-l sm:border-t-0 sm:p-5 lg:w-88 lg:p-6">
             <div className="max-h-[26dvh] space-y-3 overflow-y-auto lg:max-h-none lg:space-y-4">
               <div>
                 <div className="flex items-center justify-between">
@@ -384,6 +383,7 @@ export const SkillTreeModal: React.FC<SkillTreeModalProps> = ({
                     style={{ color: selectedNode.accentHex }}
                   >
                     {ARCHETYPE_META[selectedNode.archetype].title}
+                    {` · ${TIER_RULES[selectedNode.tier].label}`}
                     {selectedNode.isCapstone ? ' · Capstone' : ''}
                     {selectedNode.isSynergy ? ' · Cross-Branch' : ''}
                   </span>
@@ -480,18 +480,16 @@ export const SkillTreeModal: React.FC<SkillTreeModalProps> = ({
                       : 'cursor-not-allowed bg-slate-800 text-slate-500'
                   }`}
                 >
-                  {!selectedPrereqMet ? (
+                  {!canUpgradeSelected && selectedLock ? (
                     <>
                       <Lock className="h-4 w-4" />
-                      <span>Prerequisites Locked</span>
+                      <span>{selectedLock}</span>
                     </>
-                  ) : progression.skillPoints < selectedNode.costPerRank ? (
-                    <span>Need {selectedNode.costPerRank} Skill Points</span>
                   ) : (
                     <>
                       <span>
                         {selectedRank === 0 ? 'Unlock Power' : `Upgrade to Rank ${selectedRank + 1}`} (
-                        {selectedNode.costPerRank} SP)
+                        {selectedNode.costPerRank} pt)
                       </span>
                       <ArrowUpRight className="h-4 w-4" />
                     </>

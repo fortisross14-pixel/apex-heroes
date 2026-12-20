@@ -58,3 +58,14 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.7);
 }
+
+/* Genesis accident white-out */
+.genesis-flash {
+  animation: genesis-flash 2.2s ease-out forwards;
+}
+@keyframes genesis-flash {
+  0% { opacity: 0; }
+  12% { opacity: 1; }
+  60% { opacity: 1; }
+  100% { opacity: 0; }
+}
