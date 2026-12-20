@@ -1,0 +1,6 @@
+{
+  "name": "Apex Genesis — Meta-Human Action RPG",
+  "description": "Real-time low-poly 3D open-world superhero action RPG with destructible city environments, an evolving meta-human skill tree that transforms your hero's appearance, and a cosmetic armory.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

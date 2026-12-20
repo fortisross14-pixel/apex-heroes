@@ -1,0 +1,42 @@
+import { DistrictId, DistrictInfo } from '../types/game';
+
+export const DISTRICTS: Record<DistrictId, DistrictInfo> = {
+  brick_quarter: {
+    id: 'brick_quarter',
+    name: 'Old Brick Quarter',
+    tagline: 'Sunlit brownstones, corner markets & neighborhood storefronts',
+    accentHex: '#f59e0b',
+  },
+  harborfront: {
+    id: 'harborfront',
+    name: 'Harborfront Boardwalk',
+    tagline: 'Timber piers, shipping containers & coastal bay docks',
+    accentHex: '#0ea5e9',
+  },
+  midtown: {
+    id: 'midtown',
+    name: 'Midtown Financial Core',
+    tagline: 'Glass curtain-wall skyscrapers, skybridges & corporate plazas',
+    accentHex: '#6366f1',
+  },
+  meridian_green: {
+    id: 'meridian_green',
+    name: 'Meridian Green',
+    tagline: 'Reflecting pond, stone fountain rotunda & city park terraces',
+    accentHex: '#10b981',
+  },
+  rail_yard: {
+    id: 'rail_yard',
+    name: 'Industrial Rail Yard',
+    tagline: 'Elevated transit arches, steel depots & Syndicate power gates',
+    accentHex: '#ef4444',
+  },
+};
+
+export function getDistrictAt(x: number, z: number): DistrictInfo {
+  if (z > 32) return DISTRICTS.harborfront;
+  if (z < -26 && x > -40 && x < 42) return DISTRICTS.meridian_green;
+  if (x > 26) return DISTRICTS.rail_yard;
+  if (x < -12 && z > -2) return DISTRICTS.brick_quarter;
+  return DISTRICTS.midtown;
+}

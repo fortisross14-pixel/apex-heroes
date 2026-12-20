@@ -1,0 +1,312 @@
+export type SkillArchetype = 'core' | 'juggernaut' | 'stratos' | 'solaris' | 'synergy';
+
+export type SkillId =
+  | 'genesis_core'
+  // Juggernaut (Kinetic & Endurance)
+  | 'jug_strength'
+  | 'jug_resilience'
+  | 'jug_slam'
+  | 'jug_recovery'
+  | 'jug_colossus'
+  // Stratos (Velocity & Phase)
+  | 'str_velocity'
+  | 'str_capacitor'
+  | 'str_flight'
+  | 'str_teleport'
+  | 'str_quantum'
+  // Solaris (Primal Fire & Restoration)
+  | 'sol_conduit'
+  | 'sol_flare'
+  | 'sol_inferno'
+  | 'sol_mending'
+  | 'sol_phoenix'
+  // Cross-Archetype Synergies
+  | 'syn_meteor_drop'
+  | 'syn_searing_blink';
+
+export interface SkillNode {
+  id: SkillId;
+  archetype: SkillArchetype;
+  name: string;
+  hotkey?: string;
+  maxRank: number;
+  costPerRank: number;
+  requires: { id: SkillId; minRank: number }[];
+  gameplaySummary: string;
+  rankScaleSummary: string;
+  appearanceSummary: string;
+  accentHex: string;
+  /** Position in 1000x620 SVG node-web coordinate space */
+  x: number;
+  y: number;
+  isCapstone?: boolean;
+  isSynergy?: boolean;
+}
+
+export type CosmeticSlot = 'suit' | 'headgear' | 'backgear' | 'aura';
+
+export interface CosmeticItem {
+  id: string;
+  slot: CosmeticSlot;
+  name: string;
+  price: number;
+  description: string;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  variant: string;
+}
+
+export type HeroOrigin = 'street' | 'lab' | 'vanguard';
+export type HeroBuild = 'slim' | 'athletic' | 'heavy';
+
+export interface HeroProfile {
+  name: string;
+  origin: HeroOrigin;
+  build: HeroBuild;
+  skinTone: string;
+  hairColor: string;
+  starterAccent: string;
+}
+
+export type DistrictId =
+  | 'brick_quarter'
+  | 'harborfront'
+  | 'midtown'
+  | 'meridian_green'
+  | 'rail_yard';
+
+export interface DistrictInfo {
+  id: DistrictId;
+  name: string;
+  tagline: string;
+  accentHex: string;
+}
+
+export type MissionCategory = 'main' | 'secondary';
+
+export type EnemyKind =
+  | 'drone'
+  | 'brawler'
+  | 'sniper'
+  | 'enforcer'
+  | 'mech'
+  | 'boss_sledge'
+  | 'boss_krell'
+  | 'boss_voss';
+
+export type QuestTargetKind =
+  | EnemyKind
+  | 'crate'
+  | 'barrier'
+  | 'relay'
+  | 'vehicle'
+  | 'pylon'
+  | 'talk_npc';
+
+export interface QuestObjectiveDef {
+  id: string;
+  label: string;
+  targetKind: QuestTargetKind;
+  required: number;
+  targetNpcId?: string;
+}
+
+export interface QuestObjectiveState extends QuestObjectiveDef {
+  current: number;
+}
+
+export interface QuestSpawnPlan {
+  drones?: number;
+  brawlers?: number;
+  snipers?: number;
+  enforcers?: number;
+  mechs?: number;
+  boss?: 'boss_sledge' | 'boss_krell' | 'boss_voss';
+  crates?: number;
+  barriers?: number;
+  relays?: number;
+  pylons?: number;
+}
+
+export interface QuestStepDef {
+  id: string;
+  title: string;
+  instruction: string;
+  district: DistrictId;
+  waypoint: { x: number; z: number };
+  commsOnStart?: { speaker: string; role: string; text: string; accent: string };
+  objectives: QuestObjectiveDef[];
+  spawnPlan?: QuestSpawnPlan;
+}
+
+export interface QuestDialogueChoice {
+  label: string;
+  tone: string;
+  npcReply: string;
+}
+
+export interface QuestDefinition {
+  id: string;
+  category: MissionCategory;
+  chapterNumber?: number;
+  title: string;
+  district: DistrictId;
+  giverNpcId: string;
+  /** Which main chapter must be completed before this quest unlocks (0 = available immediately) */
+  unlockAfterMainChapter: number;
+  summary: string;
+  npcDialogue: string[];
+  heroChoices?: [QuestDialogueChoice, QuestDialogueChoice];
+  requiresAntiAirTip?: boolean;
+  npcCompleteDialogue: string;
+  isRepeatable: boolean;
+  rewardMoney: number;
+  rewardXp: number;
+  rewardSkillPoints: number;
+  steps: QuestStepDef[];
+}
+
+export interface ActiveQuestState {
+  questId: string;
+  category: MissionCategory;
+  title: string;
+  stepIndex: number;
+  totalSteps: number;
+  stepTitle: string;
+  instruction: string;
+  districtName: string;
+  waypoint: { x: number; z: number };
+  objectives: QuestObjectiveState[];
+  completed: boolean;
+}
+
+export interface NpcDefinition {
+  id: string;
+  name: string;
+  role: string;
+  district: DistrictId;
+  position: { x: number; z: number };
+  yaw: number;
+  outfitStyle: 'bodega' | 'officer' | 'scientist' | 'harbor' | 'engineer';
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  skinTone: string;
+  hairColor: string;
+  idleLines: string[];
+}
+
+export interface NearbyNpcPrompt {
+  npcId: string;
+  name: string;
+  role: string;
+  hasStoryBeat: boolean;
+  hasSideQuest: boolean;
+  isObjectiveTarget: boolean;
+}
+
+export interface EquippedCosmetics {
+  suit: string;
+  headgear: string;
+  backgear: string;
+  aura: string;
+}
+
+export type SkillRanks = Partial<Record<SkillId, number>>;
+
+export interface PlayerProgression {
+  heroProfile: HeroProfile;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  skillPoints: number;
+  money: number;
+  skillRanks: SkillRanks;
+  ownedCosmetics: string[];
+  equippedCosmetics: EquippedCosmetics;
+  /** Number of main story chapters completed (0..6) */
+  completedMainChapters: number;
+  completedQuestIds: string[];
+  visitedDistricts: DistrictId[];
+  totalDestroyedProps: number;
+  totalEnemiesDefeated: number;
+}
+
+export interface AbilityCooldownInfo {
+  readyIn: number;
+  maxCooldown: number;
+  unlocked: boolean;
+  rank: number;
+}
+
+export interface RadarBlip {
+  dx: number;
+  dz: number;
+  kind: 'enemy' | 'boss' | 'objective' | 'npc_main' | 'npc_side';
+}
+
+export interface BossHudState {
+  name: string;
+  title: string;
+  hp: number;
+  maxHp: number;
+  phase: number;
+  maxPhases: number;
+  shieldActive: boolean;
+  activePylons: number;
+  telegraphLabel: string | null;
+}
+
+export interface ProjectedDamageNumber {
+  id: number;
+  x: number;
+  y: number;
+  text: string;
+  tone: 'hit' | 'crit' | 'burn' | 'heal' | 'shield';
+}
+
+export interface CommsMessage {
+  id: number;
+  speaker: string;
+  role: string;
+  text: string;
+  accent: string;
+}
+
+export interface FloatingEventNotice {
+  id: number;
+  text: string;
+  tone: 'cash' | 'xp' | 'skill' | 'mission' | 'alert';
+}
+
+export interface HudSnapshot {
+  hp: number;
+  maxHp: number;
+  energy: number;
+  maxEnergy: number;
+  speed: number;
+  isFlying: boolean;
+  isAirborne: boolean;
+  comboCount: number;
+  phoenixReady: boolean;
+  currentDistrict: DistrictInfo;
+  playerPos: { x: number; y: number; z: number };
+  playerYaw: number;
+  cameraYaw: number;
+  activeQuest: ActiveQuestState | null;
+  nearbyNpc: NearbyNpcPrompt | null;
+  boss: BossHudState | null;
+  radarBlips: RadarBlip[];
+  damageNumbers: ProjectedDamageNumber[];
+  cooldowns: {
+    melee: AbilityCooldownInfo;
+    flare: AbilityCooldownInfo;
+    slam: AbilityCooldownInfo;
+    teleport: AbilityCooldownInfo;
+    mending: AbilityCooldownInfo;
+    dash: AbilityCooldownInfo;
+  };
+  pointerLocked: boolean;
+  gameOver: boolean;
+}

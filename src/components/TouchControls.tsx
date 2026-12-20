@@ -1,0 +1,277 @@
+import React, { useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Feather,
+  Flame,
+  HeartPulse,
+  Shield,
+  Sparkles,
+  Wind,
+  Zap,
+} from 'lucide-react';
+import { HudSnapshot } from '../types/game';
+
+interface TouchControlsProps {
+  hud: HudSnapshot;
+  flightUnlocked: boolean;
+  onMove: (x: number, y: number) => void;
+  onJumpChange: (held: boolean) => void;
+  onDescendChange: (held: boolean) => void;
+  onAttackHoldChange: (held: boolean) => void;
+  onTriggerAbility: (slot: 'melee' | 'flare' | 'slam' | 'teleport' | 'mending' | 'dash') => void;
+  onToggleFlight: () => void;
+}
+
+const MAX_STICK_RADIUS = 44;
+
+export const TouchControls: React.FC<TouchControlsProps> = ({
+  hud,
+  flightUnlocked,
+  onMove,
+  onJumpChange,
+  onDescendChange,
+  onAttackHoldChange,
+  onTriggerAbility,
+  onToggleFlight,
+}) => {
+  const stickRef = useRef<HTMLDivElement | null>(null);
+  const activePointerId = useRef<number | null>(null);
+  const [knob, setKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [attackPressed, setAttackPressed] = useState(false);
+  const [jumpPressed, setJumpPressed] = useState(false);
+
+  const updateStickFromClient = (clientX: number, clientY: number) => {
+    const el = stickRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > MAX_STICK_RADIUS) {
+      dx = (dx / dist) * MAX_STICK_RADIUS;
+      dy = (dy / dist) * MAX_STICK_RADIUS;
+    }
+    setKnob({ x: dx, y: dy });
+    // Normalize: x = right (+1) / left (-1), y = forward (+1) / back (-1)
+    onMove(dx / MAX_STICK_RADIUS, -dy / MAX_STICK_RADIUS);
+  };
+
+  const handleStickDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    activePointerId.current = e.pointerId;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    updateStickFromClient(e.clientX, e.clientY);
+  };
+
+  const handleStickMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointerId.current !== e.pointerId) return;
+    e.stopPropagation();
+    updateStickFromClient(e.clientX, e.clientY);
+  };
+
+  const handleStickUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activePointerId.current !== e.pointerId) return;
+    e.stopPropagation();
+    activePointerId.current = null;
+    setKnob({ x: 0, y: 0 });
+    onMove(0, 0);
+  };
+
+  const renderSkillButton = (
+    slot: 'flare' | 'slam' | 'teleport' | 'mending' | 'dash',
+    label: string,
+    Icon: React.FC<{ className?: string }>,
+    accentClass: string,
+    posClass: string,
+  ) => {
+    const info = hud.cooldowns[slot];
+    const locked = !info.unlocked;
+    const onCd = info.readyIn > 0.05;
+    return (
+      <button
+        type="button"
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          onTriggerAbility(slot);
+        }}
+        className={`touch-control absolute flex h-12 w-12 flex-col items-center justify-center rounded-full border shadow-lg active:scale-95 transition-transform ${posClass} ${
+          locked
+            ? 'border-white/15 bg-[#090e1a]/65 text-slate-500'
+            : onCd
+              ? 'border-white/20 bg-[#090e1a]/80 text-slate-400'
+              : 'border-white/30 bg-[#0b1324]/88 text-white'
+        }`}
+      >
+        <Icon className={`h-4 w-4 ${locked ? 'text-slate-600' : accentClass}`} />
+        <span className="mt-0.5 text-[9px] font-bold leading-none">{label}</span>
+        {onCd && (
+          <span className="absolute inset-0 flex items-center justify-center rounded-full bg-slate-950/75 font-mono-num text-xs font-bold text-white">
+            {info.readyIn.toFixed(1)}
+          </span>
+        )}
+      </button>
+    );
+  };
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-25">
+      {/* ================= LEFT THUMB: VIRTUAL ANALOG JOYSTICK ================= */}
+      <div
+        ref={stickRef}
+        onPointerDown={handleStickDown}
+        onPointerMove={handleStickMove}
+        onPointerUp={handleStickUp}
+        onPointerCancel={handleStickUp}
+        className="touch-control pointer-events-auto absolute bottom-5 left-5 flex h-32 w-32 items-center justify-center rounded-full border-2 border-white/25 bg-[#090e1a]/60 shadow-2xl"
+        style={{
+          marginBottom: 'env(safe-area-inset-bottom, 0px)',
+          marginLeft: 'env(safe-area-inset-left, 0px)',
+        }}
+      >
+        {/* Crosshair guide */}
+        <div className="pointer-events-none h-16 w-16 rounded-full border border-white/10" />
+        {/* Movable thumb nub */}
+        <div
+          style={{
+            transform: `translate3d(${knob.x}px, ${knob.y}px, 0)`,
+          }}
+          className="pointer-events-none absolute flex h-14 w-14 items-center justify-center rounded-full border-2 border-cyan-300/80 bg-[#132038]/95 shadow-lg"
+        >
+          <span className="h-3 w-3 rounded-full bg-cyan-400" />
+        </div>
+        <span className="pointer-events-none absolute bottom-2 text-[9px] font-bold uppercase tracking-wider text-slate-400">
+          Move
+        </span>
+      </div>
+
+      {/* ================= RIGHT THUMB: ACTION-RPG COMBAT ARC ================= */}
+      <div
+        className="pointer-events-auto absolute bottom-4 right-4 h-52 w-52"
+        style={{
+          marginBottom: 'env(safe-area-inset-bottom, 0px)',
+          marginRight: 'env(safe-area-inset-right, 0px)',
+        }}
+      >
+        {/* Primary Large STRIKE Button (Tap or Hold for 3-Hit Combo) */}
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            setAttackPressed(true);
+            onAttackHoldChange(true);
+          }}
+          onPointerUp={(e) => {
+            e.stopPropagation();
+            setAttackPressed(false);
+            onAttackHoldChange(false);
+          }}
+          onPointerCancel={() => {
+            setAttackPressed(false);
+            onAttackHoldChange(false);
+          }}
+          onPointerLeave={() => {
+            if (attackPressed) {
+              setAttackPressed(false);
+              onAttackHoldChange(false);
+            }
+          }}
+          className={`touch-control absolute bottom-2 right-2 flex h-[74px] w-[74px] flex-col items-center justify-center rounded-full border-2 shadow-2xl transition-transform ${
+            attackPressed
+              ? 'scale-92 border-amber-300 bg-amber-500/35 text-white'
+              : 'border-amber-400/75 bg-[#121c30]/92 text-amber-300'
+          }`}
+        >
+          <Zap className="h-6 w-6" />
+          <span className="mt-0.5 font-display text-[10px] font-extrabold uppercase tracking-wide text-white">
+            Strike
+          </span>
+        </button>
+
+        {/* JUMP / ASCEND Button */}
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            setJumpPressed(true);
+            onJumpChange(true);
+          }}
+          onPointerUp={(e) => {
+            e.stopPropagation();
+            setJumpPressed(false);
+            onJumpChange(false);
+          }}
+          onPointerCancel={() => {
+            setJumpPressed(false);
+            onJumpChange(false);
+          }}
+          className={`touch-control absolute bottom-24 right-2 flex h-13 w-13 flex-col items-center justify-center rounded-full border-2 shadow-lg transition-transform ${
+            jumpPressed
+              ? 'scale-92 border-cyan-300 bg-cyan-500/35 text-white'
+              : 'border-cyan-400/60 bg-[#0b1324]/88 text-cyan-300'
+          }`}
+        >
+          <ArrowUp className="h-5 w-5" />
+          <span className="text-[9px] font-bold leading-none text-white">
+            {hud.isFlying ? 'Up' : 'Jump'}
+          </span>
+        </button>
+
+        {/* Outer Skill Arc around Strike */}
+        {renderSkillButton('dash', 'Dash', Wind, 'text-cyan-300', 'bottom-3 right-[92px]')}
+        {renderSkillButton('flare', 'Solar', Flame, 'text-orange-400', 'bottom-[68px] right-[92px]')}
+        {renderSkillButton('slam', 'Slam', Shield, 'text-amber-400', 'bottom-[122px] right-[72px]')}
+        {renderSkillButton('teleport', 'Blink', Sparkles, 'text-indigo-300', 'bottom-[156px] right-[20px]')}
+        {renderSkillButton('mending', 'Mend', HeartPulse, 'text-emerald-400', 'bottom-[74px] right-[148px]')}
+
+        {/* Flight Toggle (when Skybound Flight R2+ is unlocked) */}
+        {flightUnlocked && (
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              onToggleFlight();
+            }}
+            className={`touch-control absolute bottom-[132px] right-[132px] flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 shadow-lg ${
+              hud.isFlying
+                ? 'border-cyan-300 bg-cyan-400 text-slate-950'
+                : 'border-cyan-400/60 bg-[#0b1324]/88 text-cyan-300'
+            }`}
+          >
+            <Feather className="h-4 w-4" />
+            <span className="mt-0.5 text-[9px] font-extrabold leading-none">
+              {hud.isFlying ? 'Land' : 'Fly'}
+            </span>
+          </button>
+        )}
+
+        {/* Flight Descend Button (only while actively flying) */}
+        {hud.isFlying && (
+          <button
+            type="button"
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.preventDefault();
+              onDescendChange(true);
+            }}
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              onDescendChange(false);
+            }}
+            onPointerCancel={() => onDescendChange(false)}
+            className="touch-control absolute bottom-3 right-[148px] flex h-12 w-12 flex-col items-center justify-center rounded-full border border-sky-300/60 bg-[#0b1324]/90 text-sky-300 shadow-lg"
+          >
+            <ArrowDown className="h-4 w-4" />
+            <span className="text-[9px] font-bold leading-none text-white">Down</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+};
