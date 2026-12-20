@@ -19,3 +19,23 @@ Astra created the following original models, PNG atlases and animations for Apex
 | bosses | Krell | krell.glb |
 | bosses | Voss | voss.glb |
 | bosses | Voss Apex | voss_apex.glb |
+
+## Batch 3 — People
+
+Astra created the original models, embedded texture atlases, phone accessories and civilian animations for Apex Genesis using the shared character rig and movement work from earlier batches. No third-party models or textures were used.
+
+All files are in `public/models/people/`.
+
+| Model | File |
+| --- | --- |
+| Civilians | civ_01.glb, civ_02.glb, civ_03.glb, civ_04.glb, civ_05.glb, civ_06.glb, civ_07.glb, civ_08.glb, civ_09.glb, civ_10.glb |
+| Marcus, store owner | marcus.glb |
+| Police captain Vance | vance.glb |
+| Rosa, dockmaster | rosa.glb |
+| Dr. Thorne | thorne.glb |
+| Dev, rail engineer | dev.glb |
+| Jules, Swift Couriers dispatcher | jules.glb |
+| Silk, Velvet Row informant | silk.glb |
+| Kai Okafor | kai.glb |
+| Police officer | officer.glb |
+| Shop and diner clerk | clerk.glb |
