@@ -43,3 +43,7 @@ All files are in `public/models/people/`.
 ## Batch 5 — City facades and landmarks
 
 Original geometry and textures by Astra for Apex Genesis. Day and night facades cover brick, glass, industrial, harbor and velvet. Landmarks include the Clock Tower, Sky Wheel, Lighthouse, Power Plant, Apex Tower and Velvet Crown Casino.
+
+## Batch 4 — Eight vehicles with wrecks and physics chunks
+
+Original vehicles by Astra for Apex Genesis. Sedan, taxi, van, sports car, bus, police car, Syndicate truck and armoured truck each include an intact model, a wreck and an eight-piece physics model.
