@@ -113,13 +113,14 @@ export class HeroModel {
     };
 
     body.traverse((o) => {
+      // outfits with several materials load as a group of meshes (outfit_courier, outfit_courier_1, …)
+      if (o.name.startsWith('outfit_courier')) o.visible = !look.powered;
+      if (o.name.startsWith('outfit_suit')) o.visible = look.powered;
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
       mesh.castShadow = true;
       mesh.frustumCulled = false;
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map(tint) : tint(mesh.material);
-      if (mesh.name === 'outfit_courier') mesh.visible = !look.powered;
-      if (mesh.name === 'outfit_suit') mesh.visible = look.powered;
     });
 
     // Power attachments go on the matching bones
