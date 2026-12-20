@@ -57,12 +57,10 @@ Built from parts, so the same city keeps giving fresh jobs:
 
 Crimes appear within ~150 m of you, 2–4 at a time, marked on the radar. Each takes 1–3 minutes. Bonuses: no civilians hurt, fast finish, no collateral.
 
-## 5b. Scene 0 — Last Delivery (built)
-You start as a regular courier with no powers: walk to Bell's Market, run to the plaza, punch two muggers, deliver a parcel to the Genesis Lab. The parcel is a Genesis canister; it bursts (white-out). The game stops and you choose:
-1. **Strain** (Juggernaut / Stratos / Solaris): your strain can reach Tiers III–IV; other branches stop at Tier II; synergies need your strain.
-2. **First power** (2 options per strain, e.g. Seismic Slam or Titan Strength).
-3. **Name and look.**
-Then three short cards and you wake in Old Brick Quarter. Street crimes switch on.
+## 5b. Opening (built)
+1. **Your apartment** (Tue 7:42 AM, Old Brick Quarter). TV news: Genesis Lab, Vektor thefts, Voss. Phone: Mom about rent, then Jules from Swift Couriers with a rush job. Pick a reply, tap *Head out*.
+2. **Last Delivery:** courier with no powers. Bell's Market → plaza muggers → Genesis Lab. Dr. Thorne warns the parcel is unstable; it bursts (white-out).
+3. **Origin choice:** Strain (Physical / Mind / Elemental / Magic) → starter tome → name and look. Wake in Old Brick Quarter; street crimes switch on.
 
 ## 6. Main story (3 acts, ~3–4 h)
 **Premise.** The Genesis lab blast seeded powers in dozens of people. Director Voss's Vektor Syndicate hunts these "sparks" to harvest them. You are the first to wake.
@@ -80,14 +78,21 @@ Then three short cards and you wake in Old Brick Quarter. Street crimes switch o
 | Story tiers | Main chapters | Next tier of the power tree; flight |
 | District Trust | Crimes, liberation | Safehouses, shops, gear |
 
-**Power tree in tiers** (same three branches: Juggernaut, Stratos, Solaris):
+**Strains and tomes** (rules in `src/game/powerSystem.ts`, data in `src/data/tomes.ts`):
 
-| Tier | Opens at | Contents |
+| Strain | Tomes playable now | Later |
 |---|---|---|
-| I | Start | Strength, Resilience, Velocity, Capacitor, Conduit |
-| II | Act 1 midpoint + Lv 5 | Slam, Recovery, Flare, Mending, super-jump, wall-run |
-| III | Act 2 start + Lv 12 | Flight, Teleport, Inferno, synergies |
-| IV | Act 3 + Lv 20 + challenge | Capstones: Colossus, Quantum, Phoenix |
+| Physical | Might, Flight | Speed, Durability… |
+| Elemental | Fire, Frost, Water | Earth, Storm… |
+| Magic | Energy, Space | Light, Shadow… |
+| Mind | Telekinesis, Domination | Precognition… |
+
+- Max **3 tomes**: slot 1 at origin, slot 2 at Ch1 + Lv 5, slot 3 at Ch3 + Lv 14. Origin strain gets +10% potency.
+- Each tome: free foundation + 3 branches × ranks II–V (cost 1/2/3/4). Ranks open with chapters and level (III: Ch1+Lv5, IV: Ch2+Lv10, V: Ch4+Lv18).
+- Statuses chain: chill → freeze → shatter; wet + fire = steam; lifted + heavy hit = impact. Bosses resist hard control.
+- **Combos** (2 pts) need nodes in two tomes, e.g. Shatter Punch (Might + Frost), Meteor Slam (Might + Flight).
+- 4 power buttons on screen, chosen in Powers → Buttons. Respec costs $50 × level, not during missions.
+- Flight = Flight tome, Aerial Travel rank III.
 
 - ~30 points by Lv 30 against a ~55-point tree: one full branch, half of another.
 - Repeatable content gives XP and cash, **never** points.
@@ -95,6 +100,12 @@ Then three short cards and you wake in Old Brick Quarter. Street crimes switch o
 - **Pacing:** Lv 2 at ~8 min; Lv 5 ~45 min; Lv 10 end of Act 1; Lv 20 end of Act 2. Next level cost ≈ `80 + 40 × level^1.4`.
 - **Movement ladder:** run → sprint → super-jump → wall-run → glide → flight (Act 2) → supersonic (Act 3).
 - **Cash:** cosmetics, gear mods (3 slots), safehouse upgrades, rebuilding damaged blocks (Trust).
+
+## 7b. Physics and models (built)
+- **Rapier physics:** debris tumbles and piles up; slams, explosions and charges flip traffic cars (they respawn after ~9 s).
+- **Astra hero:** 3 bodies, street clothes before the accident, suit after; power add-ons appear as you learn tomes (gauntlets, wings, halo…).
+- **Sound:** ZzFX element sounds per tome.
+- Tools verdicts: `docs/TOOLS_AUDIT.md`.
 
 ## 8. City: alive, dense, broad
 - ~600 × 600 m, six districts, one landmark per district visible from anywhere.

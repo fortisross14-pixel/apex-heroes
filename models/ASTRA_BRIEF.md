@@ -3,6 +3,14 @@
 Low-poly stylized superhero city game, mobile (phone/tablet, WebGL via three.js). Light, bright, comic tone.
 Read only this file. Do batches in order; stop after each batch for review.
 
+**Status:** Batch 1 (hero) ✅ received and running in the game. **Next: Batch 2, then 3 → 6.** Textures come with each batch (see Textures).
+
+## Tools you may use
+- **Blender MCP** (github.com/ahujasid/blender-mcp) to build, rig and export.
+- **Polyfork** (polyfork.dev, free GLB models, mesh files CC BY 4.0) as a starting point for vehicles, props and city pieces. Restyle to our colours and budgets. List every one used in `models/CREDITS.md` (name, link, licence).
+- **TRELLIS.2** only for rough blockouts; always retopologise to the triangle budget.
+- Must be allowed for commercial use. No ripped or trademarked assets.
+
 ## Rules (all models)
 - Format: `.glb` (glTF 2.0), embedded textures, one file per model.
 - Scale: 1 unit = 1 m. Adult human ≈ 1.8 m. Origin at feet center. Faces **+Z**. Y up.
@@ -49,6 +57,15 @@ Power attachments — static meshes, no animation, fitted to `hero_athletic`. Or
 | hero/att_ember_wings.glb | spine2 | Fire-energy wings |
 | hero/att_shards.glb | spine | Orbiting green crystal shards |
 | hero/att_halo.glb | head | Radiant crown halo |
+
+## Textures
+- Stylised, flat-shaded, bold colours. PNG, power-of-two, embedded in the `.glb`.
+- Tileable ground set in `textures/` (512², seamless): `road`, `road_lines`, `sidewalk`, `brick_paving`, `grass`, `dock_planks`, `rail_gravel`, `velvet_tiles`.
+- City kits: one 1024² atlas **per district** shared by all its pieces; windows on a separate material named `windows` (the game makes them glow at night).
+- Characters: keep `primary` / `secondary` / `accent` materials plain white-ish so the game can tint them.
+
+## Breakable things (physics)
+The game has real physics. For every breakable prop and vehicle also ship `<name>_broken.glb`: the same object pre-cut into 4–8 chunks, each a separate node named `chunk_1…chunk_8`, origin at the chunk's centre. The game throws the chunks around.
 
 ## Batch 2 — Enemies and bosses
 | File | Description | Anims |
