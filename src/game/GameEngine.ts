@@ -2176,13 +2176,15 @@ export class GameEngine {
       // Standard 3D Action RPG Behind-the-Back Follow Camera:
       // Gently swing behind the hero's back when steering forward/left/right (not when backpedaling or manually dragging)
       if (inputLen > 0.12 && this.lookTouchId === null && this.manualLookCooldown <= 0) {
+        // Only ease the camera behind the hero while running mostly forward. Sideways or
+        // backward input moves the hero across/toward the screen without spinning the view.
         const moveDotCamFwd = moveX * fwdX + moveZ * fwdZ;
-        if (moveDotCamFwd > -0.35) {
-          const targetCamYaw = this.playerYaw + Math.PI;
+        if (moveDotCamFwd > 0.5) {
+          const targetCamYaw = Math.atan2(moveX, moveZ) + Math.PI;
           let camDiff = targetCamYaw - this.cameraYaw;
           while (camDiff > Math.PI) camDiff -= Math.PI * 2;
           while (camDiff < -Math.PI) camDiff += Math.PI * 2;
-          this.cameraYaw += camDiff * Math.min(1, dt * 2.8);
+          this.cameraYaw += camDiff * Math.min(1, dt * 1.4 * (moveDotCamFwd - 0.5) * 2);
         }
       }
     }

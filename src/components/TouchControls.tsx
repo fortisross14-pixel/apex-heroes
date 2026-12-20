@@ -38,15 +38,16 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   const stickRef = useRef<HTMLDivElement | null>(null);
   const activePointerId = useRef<number | null>(null);
   const [knob, setKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [stickBase, setStickBase] = useState<{ x: number; y: number } | null>(null);
+  const baseRef = useRef<{ x: number; y: number } | null>(null);
   const [attackPressed, setAttackPressed] = useState(false);
   const [jumpPressed, setJumpPressed] = useState(false);
 
   const updateStickFromClient = (clientX: number, clientY: number) => {
-    const el = stickRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const cx = rect.left + rect.width * 0.5;
-    const cy = rect.top + rect.height * 0.5;
+    const base = baseRef.current;
+    if (!base) return;
+    const cx = base.x;
+    const cy = base.y;
     let dx = clientX - cx;
     let dy = clientY - cy;
     const dist = Math.hypot(dx, dy);
@@ -61,8 +62,12 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
   const handleStickDown = (e: React.PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
+    if (activePointerId.current !== null) return;
     activePointerId.current = e.pointerId;
     e.currentTarget.setPointerCapture(e.pointerId);
+    const zone = e.currentTarget.getBoundingClientRect();
+    baseRef.current = { x: e.clientX, y: e.clientY };
+    setStickBase({ x: e.clientX - zone.left, y: e.clientY - zone.top });
     updateStickFromClient(e.clientX, e.clientY);
   };
 
@@ -76,6 +81,8 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
     if (activePointerId.current !== e.pointerId) return;
     e.stopPropagation();
     activePointerId.current = null;
+    baseRef.current = null;
+    setStickBase(null);
     setKnob({ x: 0, y: 0 });
     onMove(0, 0);
   };
@@ -119,33 +126,38 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
 
   return (
     <div className="pointer-events-none fixed inset-0 z-25">
-      {/* ================= LEFT THUMB: VIRTUAL ANALOG JOYSTICK ================= */}
+      {/* ================= LEFT THUMB: FLOATING JOYSTICK (touch anywhere bottom-left) ================= */}
       <div
         ref={stickRef}
         onPointerDown={handleStickDown}
         onPointerMove={handleStickMove}
         onPointerUp={handleStickUp}
         onPointerCancel={handleStickUp}
-        className="touch-control pointer-events-auto absolute bottom-5 left-5 flex h-32 w-32 items-center justify-center rounded-full border-2 border-white/25 bg-[#090e1a]/60 shadow-2xl"
-        style={{
-          marginBottom: 'env(safe-area-inset-bottom, 0px)',
-          marginLeft: 'env(safe-area-inset-left, 0px)',
-        }}
+        className="touch-control pointer-events-auto absolute bottom-0 left-0 h-[55%] w-[45%]"
       >
-        {/* Crosshair guide */}
-        <div className="pointer-events-none h-16 w-16 rounded-full border border-white/10" />
-        {/* Movable thumb nub */}
-        <div
-          style={{
-            transform: `translate3d(${knob.x}px, ${knob.y}px, 0)`,
-          }}
-          className="pointer-events-none absolute flex h-14 w-14 items-center justify-center rounded-full border-2 border-cyan-300/80 bg-[#132038]/95 shadow-lg"
-        >
-          <span className="h-3 w-3 rounded-full bg-cyan-400" />
-        </div>
-        <span className="pointer-events-none absolute bottom-2 text-[9px] font-bold uppercase tracking-wider text-slate-400">
-          Move
-        </span>
+        {stickBase ? (
+          <div
+            className="pointer-events-none absolute flex h-32 w-32 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white/25 bg-[#090e1a]/50"
+            style={{ left: stickBase.x, top: stickBase.y }}
+          >
+            <div
+              style={{ transform: `translate3d(${knob.x}px, ${knob.y}px, 0)` }}
+              className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-cyan-300/80 bg-[#132038]/95 shadow-lg"
+            >
+              <span className="h-3 w-3 rounded-full bg-cyan-400" />
+            </div>
+          </div>
+        ) : (
+          <div
+            className="pointer-events-none absolute bottom-5 left-5 flex h-28 w-28 items-center justify-center rounded-full border-2 border-dashed border-white/20"
+            style={{
+              marginBottom: 'env(safe-area-inset-bottom, 0px)',
+              marginLeft: 'env(safe-area-inset-left, 0px)',
+            }}
+          >
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300/70">Move</span>
+          </div>
+        )}
       </div>
 
       {/* ================= RIGHT THUMB: ACTION-RPG COMBAT ARC ================= */}

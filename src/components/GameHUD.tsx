@@ -148,7 +148,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const radarMaxRadius = radarCenter - 8;
 
   return (
-    <div className="pointer-events-none fixed inset-0 z-20 select-none overflow-hidden">
+    <div className="pointer-events-none fixed inset-0 z-30 select-none overflow-hidden">
       {/* 3D Projected Floating Combat Damage / Burn / Heal / Shield Numbers */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         {hud.damageNumbers.map((d) => {
