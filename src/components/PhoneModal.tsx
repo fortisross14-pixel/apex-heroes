@@ -14,6 +14,8 @@ export interface MapData {
   doors: { x: number; z: number; name: string; full: string }[];
   people: { x: number; z: number; name: string; main: boolean }[];
   objective: { x: number; z: number } | null;
+  landmarks: { x: number; z: number; name: string }[];
+  crimes: { x: number; z: number; color: string; tracked: boolean }[];
 }
 
 type App = 'home' | 'messages' | 'thread' | 'map';
@@ -297,6 +299,21 @@ const CityMap: React.FC<{ data: MapData | null; hud: HudSnapshot }> = ({ data, h
             </text>
           </g>
         ))}
+        {data.landmarks.map((l, i) => (
+          <g key={`l${i}`} transform={`translate(${l.x} ${l.z}) scale(${s})`}>
+            <path d="M0 -6 L5 4 L-5 4 Z" fill="#a78bfa" stroke="#0f172a" strokeWidth={0.8} />
+            <text y={-8} textAnchor="middle" fontSize={5} fontWeight={700} fill="#ede9fe" stroke="#0f172a" strokeWidth={1.4} paintOrder="stroke">
+              {l.name}
+            </text>
+          </g>
+        ))}
+        {data.crimes.map((c, i) => (
+          <g key={`c${i}`} transform={`translate(${c.x} ${c.z}) scale(${s})`}>
+            {c.tracked && <circle r={8} fill="none" stroke={c.color} strokeWidth={1.4} />}
+            <circle r={3.6} fill={c.color} stroke="#0f172a" strokeWidth={0.8} />
+            <text y={1.8} textAnchor="middle" fontSize={5} fontWeight={900} fill="#0f172a">!</text>
+          </g>
+        ))}
         {data.people.map((p, i) => (
           <g key={`p${i}`} transform={`translate(${p.x} ${p.z}) scale(${s})`}>
             <circle r={3} fill={p.main ? '#f59e0b' : '#38bdf8'} stroke="#0f172a" strokeWidth={0.8} />
@@ -326,6 +343,8 @@ const CityMap: React.FC<{ data: MapData | null; hud: HudSnapshot }> = ({ data, h
         <span><span className="text-yellow-300">◎</span> Goal</span>
         <span><span className="text-yellow-300">■</span> Door</span>
         <span><span className="text-amber-400">●</span> Story</span>
+        <span><span className="text-red-400">●</span> Crime</span>
+        <span><span className="text-violet-400">▲</span> Landmark</span>
       </div>
     </div>
   );

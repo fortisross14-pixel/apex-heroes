@@ -16,6 +16,7 @@ export const CONTACTS: Contact[] = [
   { id: 'rosa', name: 'Rosa Vega', role: 'Harborfront Docks', color: '#0ea5e9' },
   { id: 'dev', name: 'Dev Patel', role: 'Rail Yard', color: '#fbbf24' },
   { id: 'radio', name: 'Police scanner', role: 'Dispatch', color: '#ef4444' },
+  { id: 'silk', name: 'Silk', role: 'Velvet Crown informant', color: '#d946ef' },
 ];
 
 export const CONTACT_INDEX: Record<string, Contact> = Object.fromEntries(CONTACTS.map((c) => [c.id, c]));

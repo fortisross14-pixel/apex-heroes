@@ -7,6 +7,7 @@ import {
   ActiveQuestState,
   BossHudState,
   CommsMessage,
+  DistrictId,
   DistrictInfo,
   EnemyKind,
   HudSnapshot,
@@ -21,7 +22,9 @@ import {
 } from '../types/game';
 import { buildCityWorld, CityWorld, DestructibleProp } from './cityWorld';
 import { createEnemyEntity, EnemyEntity } from './enemies';
-import { crimeRewards, dangerFor, DANGER_COLORS, enemyLevelScale, pickTemplate, CrimeTemplate } from './crimes';
+import { LANDMARKS } from './landmarks';
+import { CRIME_TEMPLATES, crimeRewards, dangerFor, DANGER_COLORS, enemyLevelScale, pickTemplate, CrimeTemplate } from './crimes';
+import { SERVICE_LABELS, type ServiceKind } from '../data/places';
 import { buildHeroRig, HeroRig } from './heroBuilder';
 import { ActiveSpec, Kit, StatusApply } from '../data/tomes';
 import { compileKit, defaultPassives, heroAttachments, visualRanks } from './powerSystem';
@@ -105,6 +108,8 @@ export interface EngineCallbacks {
   onEvent: (text: string, tone: 'cash' | 'xp' | 'skill' | 'mission' | 'alert') => void;
   onToggleModal: (modal: 'skills' | 'shop' | 'missions' | 'phone') => void;
   onCrimeStopped: (title: string, xp: number, money: number) => void;
+  /** hero tapped a service inside a place (sleep, shop, eat, case board…) */
+  onService: (kind: ServiceKind) => void;
 }
 
 const MAX_DEBRIS = 90;
@@ -138,6 +143,22 @@ interface CrimeState {
   marker: THREE.Group;
   label: THREE.Sprite;
   labelKey: string;
+  /** a police case you took: stays until you get there, pays extra */
+  tracked?: boolean;
+  bonus?: number;
+}
+
+export interface CaseOffer {
+  templateId: string;
+  title: string;
+  alert: string;
+  districtId: DistrictId;
+  districtName: string;
+  level: number;
+  xp: number;
+  money: number;
+  x: number;
+  z: number;
 }
 
 function makeLabelSprite(text: string, color: string): THREE.Sprite {
@@ -281,6 +302,10 @@ export class GameEngine {
   private places: BuiltPlace[] = [];
   private inside: BuiltPlace | null = null;
   private doorPrompt: { label: string; kind: 'enter' | 'leave'; placeId: string } | null = null;
+  private servicePrompt: { kind: ServiceKind; label: string } | null = null;
+  /** diner meal: bonus XP from crimes until this time (elapsed seconds) */
+  private wellFedUntil = 0;
+  private caseOffers: CaseOffer[] = [];
   private heldItems: { id: string; name: string }[] = [];
   private autoWalk: { npcId: string; onArrive: () => void } | null = null;
   private tvTimer = 0;
@@ -709,9 +734,10 @@ export class GameEngine {
     this.inside = null;
     const d = pl.def.door;
     this.playerVel.set(0, 0, 0);
-    this.playerPos.set(d.x + Math.sin(d.yaw) * 3, 0, d.z + Math.cos(d.yaw) * 3);
+    this.playerPos.set(d.x + Math.sin(d.yaw) * 4, 0, d.z + Math.cos(d.yaw) * 4);
     this.playerYaw = d.yaw;
-    this.cameraYaw = d.yaw + Math.PI;
+    // camera at an angle so the wall behind you doesn't squeeze it
+    this.cameraYaw = d.yaw + Math.PI + 0.7;
     this.cameraPitch = 0.24;
     this.manualLookCooldown = 0;
     this.heroRig.root.position.copy(this.playerPos);
@@ -721,6 +747,88 @@ export class GameEngine {
     this.advanceObjectiveWhere((o) => o.targetKind === 'leave_place' && (!o.targetPlaceId || o.targetPlaceId === pl.def.id));
     this.syncWaypointBeacon();
     this.emitHud();
+  }
+
+  public useService() {
+    if (this.isPaused || this.gameOver || !this.servicePrompt) return;
+    this.callbacks.onService(this.servicePrompt.kind);
+  }
+
+  /** Sleep or a good meal: full health and energy. */
+  public restoreHero() {
+    this.hp = this.maxHp;
+    this.energy = this.maxEnergy;
+    soundEngine.playPickup();
+    this.emitHud();
+  }
+
+  /** Diner meal: crimes give extra XP for a while. */
+  public setWellFed(seconds: number) {
+    this.wellFedUntil = this.elapsedTime + seconds;
+    this.emitHud();
+  }
+
+  /** Three open police cases: one at your level, one harder, one elsewhere. */
+  public getCaseOffers(onlyDistrict?: DistrictId): CaseOffer[] {
+    const lvl = this.progression.level;
+    const all = Object.values(DISTRICTS).filter((d) => !onlyDistrict || d.id === onlyDistrict);
+    const sorted = [...all].sort((a, b) => a.minLevel - b.minLevel);
+    const fit = sorted.filter((d) => d.minLevel <= lvl).pop() ?? sorted[0];
+    const harder = sorted.find((d) => d.minLevel > lvl) ?? fit;
+    const others = sorted.filter((d) => d !== fit && d !== harder);
+    const third = others.length ? others[Math.floor(Math.random() * others.length)] : fit;
+    const picks = onlyDistrict ? [fit, fit, fit] : [fit, harder, third];
+    const offers: CaseOffer[] = [];
+    for (const d of picks) {
+      const spot = this.randomSpotIn(d.id);
+      if (!spot) continue;
+      const template = pickTemplate(d.id);
+      const base = Math.max(d.minLevel, Math.min(d.maxLevel, d === fit ? lvl : d.minLevel));
+      const level = Math.min(d.maxLevel, base + (onlyDistrict ? offers.length * 2 : 0));
+      const reward = crimeRewards(level);
+      const bonus = onlyDistrict ? 2 : 1.5;
+      offers.push({
+        templateId: template.id,
+        title: template.title,
+        alert: template.alert,
+        districtId: d.id,
+        districtName: d.name,
+        level,
+        xp: Math.round(reward.xp * bonus),
+        money: Math.round(reward.money * bonus),
+        x: spot.x,
+        z: spot.z,
+      });
+    }
+    this.caseOffers = offers;
+    return offers;
+  }
+
+  /** Take a case: the crime appears where the case says and waits for you. */
+  public takeCase(index: number): CaseOffer | null {
+    const offer = this.caseOffers[index];
+    if (!offer) return null;
+    for (let i = this.crimes.length - 1; i >= 0; i--) if (this.crimes[i].tracked && !this.crimes[i].active) this.removeCrime(i, null);
+    const template = CRIME_TEMPLATES.find((t) => t.id === offer.templateId) ?? pickTemplate(offer.districtId);
+    const reward = crimeRewards(offer.level);
+    this.createCrime({ x: offer.x, z: offer.z }, template, offer.level, { tracked: true, bonus: offer.xp / Math.max(1, reward.xp) });
+    this.caseOffers = [];
+    this.emitHud();
+    return offer;
+  }
+
+  private randomSpotIn(districtId: DistrictId): { x: number; z: number } | null {
+    const r = this.city.worldRadius - 10;
+    for (let i = 0; i < 80; i++) {
+      const x = (Math.random() * 2 - 1) * r;
+      const z = -r + Math.random() * (r + 50);
+      if (getDistrictAt(x, z).id !== districtId) continue;
+      const pos = this.findSafeSpot(x, z);
+      if (getDistrictAt(pos.x, pos.z).id !== districtId) continue;
+      if (Math.hypot(pos.x - this.playerPos.x, pos.z - this.playerPos.z) < 40) continue;
+      return pos;
+    }
+    return null;
   }
 
   /** Where a world point is reachable from here: a room's street door, the exit, or the point itself. */
@@ -812,6 +920,13 @@ export class GameEngine {
       roads: this.city.roads,
       doors,
       people,
+      landmarks: LANDMARKS.map((l) => ({ x: l.x, z: l.z, name: l.name })),
+      crimes: this.crimes.map((c) => ({
+        x: c.x,
+        z: c.z,
+        color: DANGER_COLORS[dangerFor(c.level, this.progression.level)],
+        tracked: !!c.tracked,
+      })),
       objective: target ? this.resolveOutdoor(target) : null,
     };
   }
@@ -878,6 +993,18 @@ export class GameEngine {
         drawTv(this.inside.tv, this.tvIndex);
       }
     }
+    let service: typeof this.servicePrompt = null;
+    if (this.inside) {
+      const o = this.inside.origin;
+      for (const sv of this.inside.def.services ?? []) {
+        if (sv.kind === 'research' && !this.progression.prologueDone) continue;
+        if (Math.hypot(o.x + sv.x - this.playerPos.x, o.z + sv.z - this.playerPos.z) < 1.5) {
+          service = { kind: sv.kind, label: SERVICE_LABELS[sv.kind] };
+          break;
+        }
+      }
+    }
+    this.servicePrompt = service;
     let prompt: typeof this.doorPrompt = null;
     if (this.inside) {
       if (Math.hypot(this.inside.exit.x - this.playerPos.x, this.inside.exit.z - this.playerPos.z) < 1.9) {
@@ -1389,6 +1516,10 @@ export class GameEngine {
 
     if (code === 'KeyT' && this.nearbyNpc) {
       this.callbacks.onNpcTapped(this.nearbyNpc.npcId);
+      return;
+    }
+    if ((code === 'KeyG' || code === 'Enter') && !this.doorPrompt && this.servicePrompt) {
+      this.useService();
       return;
     }
     if ((code === 'KeyG' || code === 'Enter') && this.doorPrompt) {
@@ -3221,7 +3352,7 @@ export class GameEngine {
     this.crimeSpawnTimer -= dt;
     if (this.crimeSpawnTimer <= 0) {
       this.crimeSpawnTimer = 9 + Math.random() * 8;
-      if (this.crimes.length < 3) this.spawnCrime();
+      if (this.crimes.filter((c) => !c.tracked).length < 3) this.spawnCrime();
     }
 
     for (let i = this.crimes.length - 1; i >= 0; i--) {
@@ -3245,7 +3376,7 @@ export class GameEngine {
       if (!c.active) {
         if (dist < 26) {
           this.activateCrime(c);
-        } else if (c.age > 180 || dist > 170) {
+        } else if (!c.tracked && (c.age > 180 || dist > 170)) {
           this.removeCrime(i, null);
         }
         continue;
@@ -3281,7 +3412,18 @@ export class GameEngine {
       const district = getDistrictAt(pos.x, pos.z);
       const template = pickTemplate(district.id);
       const level = district.minLevel + Math.floor(Math.random() * (district.maxLevel - district.minLevel + 1));
+      this.createCrime(pos, template, level);
+      return;
+    }
+  }
 
+  private createCrime(
+    pos: { x: number; z: number },
+    template: CrimeTemplate,
+    level: number,
+    opts: { tracked?: boolean; bonus?: number } = {},
+  ) {
+    {
       const marker = new THREE.Group();
       const color = new THREE.Color(DANGER_COLORS[dangerFor(level, this.progression.level)]);
       const beam = new THREE.Mesh(
@@ -3313,8 +3455,9 @@ export class GameEngine {
         marker,
         label,
         labelKey: '',
+        tracked: opts.tracked,
+        bonus: opts.bonus,
       });
-      return;
     }
   }
 
@@ -3346,7 +3489,9 @@ export class GameEngine {
     const left = this.enemies.filter((e) => e.alive && e.crimeId === crimeId).length;
     if (left > 0) return;
     const c = this.crimes[idx];
-    const reward = crimeRewards(c.level);
+    const base = crimeRewards(c.level);
+    const mul = (c.bonus ?? 1) * (this.elapsedTime < this.wellFedUntil ? 1.25 : 1);
+    const reward = { xp: Math.round(base.xp * mul), money: Math.round(base.money * (c.bonus ?? 1)) };
     soundEngine.playUnlock();
     this.callbacks.onCrimeStopped(c.template.title, reward.xp, reward.money);
     this.removeCrime(idx, null);
@@ -4248,6 +4393,8 @@ export class GameEngine {
       if (c.position.x > 110) c.position.x = -110;
     }
 
+    this.city.landmarks.update(dt, this.elapsedTime);
+
     // Bobbing harbor boats
     for (const b of this.city.boats) {
       b.mesh.position.y = b.baseY + Math.sin(this.elapsedTime * 1.6 + b.phase) * 0.16;
@@ -4650,6 +4797,8 @@ export class GameEngine {
       canFly: this.kit.passives.canFly,
       place: this.inside ? { id: this.inside.def.id, name: this.inside.def.name } : null,
       doorPrompt: this.doorPrompt ? { label: this.doorPrompt.label, kind: this.doorPrompt.kind } : null,
+      servicePrompt: this.doorPrompt ? null : this.servicePrompt,
+      wellFedLeft: Math.max(0, Math.round(this.wellFedUntil - this.elapsedTime)),
       items: this.heldItems.map((i) => ({ ...i })),
       goalDistance: this.goalDistance(),
     };

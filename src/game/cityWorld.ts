@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildLandmarks, LANDMARKS, type BuiltLandmarks } from './landmarks';
 import { NPCS } from '../data/npcs';
 import { getContextualQuestForNpc, getNextMainChapter, PROLOGUE_QUEST, QUESTS } from '../data/missions';
 import { PLACES } from '../data/places';
@@ -112,6 +113,7 @@ export interface CityWorld {
     activeQuest: ActiveQuestState | null,
   ) => void;
   worldRadius: number;
+  landmarks: BuiltLandmarks;
 }
 
 let nextPropId = 1;
@@ -1432,8 +1434,12 @@ export function buildCityWorld(textures: CityTextures): CityWorld {
   const protectedSpots: { x: number; z: number; r: number }[] = [
     ...NPCS.map((n) => ({ x: n.position.x, z: n.position.z, r: 5 })),
     ...PLACES.map((p) => ({ x: p.door.x, z: p.door.z, r: 4 })),
+    // keep a clear path from each door to the street
+    ...PLACES.flatMap((p) => [6, 11].map((k) => ({ x: p.door.x + Math.sin(p.door.yaw) * k, z: p.door.z + Math.cos(p.door.yaw) * k, r: 3 }))),
+    ...LANDMARKS.map((l) => ({ x: l.x, z: l.z, r: l.r })),
     ...[PROLOGUE_QUEST, ...QUESTS].flatMap((q) => q.steps.map((s) => ({ x: s.waypoint.x, z: s.waypoint.z, r: 8 }))),
   ];
+  const landmarks = buildLandmarks(group, colliders);
   expandCity({ group, colliders, roads, traffic, civilians, rand, textures, protectedSpots, buildCivilian: buildCivilianMesh });
 
   return {
@@ -1450,6 +1456,7 @@ export function buildCityWorld(textures: CityTextures): CityWorld {
     spawnDestructibleProp,
     updateNpcMarkers,
     worldRadius,
+    landmarks,
   };
 }
 

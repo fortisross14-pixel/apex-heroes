@@ -415,6 +415,10 @@ export interface HudSnapshot {
   place: { id: string; name: string } | null;
   /** door you can use right now */
   doorPrompt: { label: string; kind: 'enter' | 'leave' } | null;
+  /** something to do where you stand inside (sleep, shop, eat…) */
+  servicePrompt: { kind: import('../data/places').ServiceKind; label: string } | null;
+  /** seconds left of the diner's bonus XP */
+  wellFedLeft: number;
   /** quest items carried */
   items: { id: string; name: string }[];
   /** metres to the current goal (through doors), null if none */

@@ -9,6 +9,8 @@ import { PowersModal } from './components/PowersModal';
 import { StoryIntroModal } from './components/StoryIntroModal';
 import { PhoneModal } from './components/PhoneModal';
 import { NpcActionSheet } from './components/NpcActionSheet';
+import { CaseBoardModal } from './components/CaseBoardModal';
+import type { ServiceKind } from './data/places';
 import { addMessages, answer, contactForSpeaker, emptyPhone, markRead, REPLIES, startingPhone, unreadCount } from './data/phone';
 import { TitleOverlay } from './components/TitleOverlay';
 import { TouchControls } from './components/TouchControls';
@@ -18,7 +20,7 @@ import { applyXp, SAVE_VERSION, xpForLevel } from './game/progression';
 import { chooseOrigin, discoverTomes, emptyPowers, migrateLegacyPowers, openSlots, reconcile, Result } from './game/powerSystem';
 import { TOMES } from './data/tomes';
 import { NPCS } from './data/npcs';
-import { GameEngine } from './game/GameEngine';
+import { GameEngine, type CaseOffer } from './game/GameEngine';
 import {
   CommsMessage,
   CosmeticItem,
@@ -150,11 +152,16 @@ const INITIAL_HUD: HudSnapshot = {
   canFly: false,
   place: null,
   doorPrompt: null,
+  servicePrompt: null,
+  wellFedLeft: 0,
   items: [],
   goalDistance: null,
 };
 
-type ActiveModal = 'none' | 'skills' | 'shop' | 'missions' | 'npc' | 'phone' | 'npc_actions';
+const MEAL_PRICE = 35;
+const TIP_PRICE = 50;
+
+type ActiveModal = 'none' | 'skills' | 'shop' | 'missions' | 'npc' | 'phone' | 'npc_actions' | 'cases';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -350,6 +357,7 @@ export default function App() {
         setActiveModal((cur) => (cur === modal ? 'none' : modal));
         if (modal === 'phone') engineRef.current?.notifyPhoneOpened();
       },
+      onService: (kind) => serviceRef.current(kind),
       onCrimeStopped: (title, xp, money) => {
         awardProgress(money, xp);
         setProgression((prev) => ({ ...prev, crimesStopped: (prev.crimesStopped ?? 0) + 1 }));
@@ -482,6 +490,70 @@ export default function App() {
   };
 
   // ---------------- phone & character actions ----------------
+  // --- Things to do inside places ---------------------------------------
+  const [caseBoard, setCaseBoard] = useState<{ offers: CaseOffer[]; informant: boolean } | null>(null);
+  const serviceRef = useRef<(kind: ServiceKind) => void>(() => {});
+  serviceRef.current = (kind: ServiceKind) => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    switch (kind) {
+      case 'rest':
+        engine.restoreHero();
+        pushEvent('You slept. Health and energy full.', 'cash');
+        break;
+      case 'wardrobe':
+      case 'shop':
+        setActiveModal('shop');
+        break;
+      case 'research':
+        setActiveModal('skills');
+        break;
+      case 'meal': {
+        if (progressionRef.current.money < MEAL_PRICE) {
+          pushEvent(`A meal costs $${MEAL_PRICE}. Stop a crime to earn some cash.`, 'alert');
+          break;
+        }
+        awardProgress(-MEAL_PRICE, 0);
+        engine.restoreHero();
+        engine.setWellFed(300);
+        pushEvent('Well fed! Full health, +25% XP from crimes for 5 min', 'cash');
+        break;
+      }
+      case 'cases':
+        if (!progressionRef.current.prologueDone) {
+          pushEvent('The captain has no cases for a courier.', 'alert');
+          break;
+        }
+        setCaseBoard({ offers: engine.getCaseOffers(), informant: false });
+        setActiveModal('cases');
+        break;
+      case 'tip':
+        if (!progressionRef.current.prologueDone) break;
+        setCaseBoard({ offers: engine.getCaseOffers('velvet_row'), informant: true });
+        setActiveModal('cases');
+        break;
+    }
+  };
+
+  const takeCase = (index: number) => {
+    const informant = caseBoard?.informant ?? false;
+    if (informant) {
+      if (progressionRef.current.money < TIP_PRICE) return;
+      awardProgress(-TIP_PRICE, 0);
+    }
+    const offer = engineRef.current?.takeCase(index);
+    setActiveModal('none');
+    setCaseBoard(null);
+    if (!offer) return;
+    const contact = informant ? 'silk' : 'vance';
+    const text = informant
+      ? `Word is there's a ${offer.title.toLowerCase()} going down in ${offer.districtName}. I marked it on your map. You didn't hear it from me.`
+      : `Case is yours: ${offer.title.toLowerCase()} in ${offer.districtName}. It's on your map. Watch yourself out there.`;
+    setProgression((prev) => ({ ...prev, phone: addMessages(prev.phone ?? emptyPhone(), contact, [text]) }));
+    soundEngine.playCommsChirp();
+    pushEvent(`Case taken: ${offer.title} · ${offer.districtName}`, 'mission');
+  };
+
   const openPhone = () => {
     setActiveModal('phone');
     engineRef.current?.notifyPhoneOpened();
@@ -661,6 +733,7 @@ export default function App() {
           onOpenPhone={openPhone}
           unreadMessages={unreadCount(progression)}
           onUseDoor={() => engineRef.current?.useDoor()}
+          onUseService={() => engineRef.current?.useService()}
           onTalkToNearbyNpc={() => {
             if (!hud.nearbyNpc) return;
             setActionNpcId(hud.nearbyNpc.npcId);
@@ -739,6 +812,22 @@ export default function App() {
           onClose={() => {
             setActiveModal('none');
             lockPointerIfDesktop();
+          }}
+        />
+      )}
+
+      {screen === 'playing' && activeModal === 'cases' && caseBoard && (
+        <CaseBoardModal
+          title={caseBoard.informant ? 'Silk, the informant' : 'Case board · 9th Precinct'}
+          subtitle={caseBoard.informant ? 'Big jobs on the Velvet Row. Pays double.' : 'Pick a case anywhere in the city. Pays 1.5×.'}
+          offers={caseBoard.offers}
+          heroLevel={progression.level}
+          price={caseBoard.informant ? TIP_PRICE : 0}
+          money={progression.money}
+          onTake={takeCase}
+          onClose={() => {
+            setActiveModal('none');
+            setCaseBoard(null);
           }}
         />
       )}

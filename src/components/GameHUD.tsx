@@ -55,6 +55,7 @@ interface GameHUDProps {
   onOpenPhone: () => void;
   unreadMessages: number;
   onUseDoor: () => void;
+  onUseService: () => void;
   onTalkToNearbyNpc: () => void;
   onTriggerAbility: (slot: 'melee' | 'flare' | 'slam' | 'teleport' | 'mending' | 'dash') => void;
   onRespawn: () => void;
@@ -78,6 +79,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onOpenPhone,
   unreadMessages,
   onUseDoor,
+  onUseService,
   onTalkToNearbyNpc,
   onTriggerAbility,
   onRespawn,
@@ -656,6 +658,32 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             {hud.doorPrompt.label}
             {!touchMode && <span className="rounded bg-slate-950/20 px-1.5 font-mono-num text-xs">G</span>}
           </button>
+        </div>
+      )}
+
+      {/* ================= SERVICE INSIDE A PLACE (sleep, shop, eat…) ================= */}
+      {!hud.doorPrompt && hud.servicePrompt && !hud.gameOver && (
+        <div
+          className={`pointer-events-auto absolute left-1/2 -translate-x-1/2 ${
+            touchMode ? (hud.nearbyNpc ? 'bottom-60 sm:bottom-52' : 'bottom-44 sm:bottom-36') : hud.nearbyNpc ? 'bottom-48' : 'bottom-32'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={onUseService}
+            className="door-pulse flex items-center gap-2.5 rounded-xl border-2 border-sky-300 bg-sky-400 px-5 py-3 font-display text-sm font-bold text-slate-950 shadow-2xl active:scale-95"
+          >
+            <Sparkles className="h-5 w-5" />
+            {hud.servicePrompt.label}
+            {!touchMode && <span className="rounded bg-slate-950/20 px-1.5 font-mono-num text-xs">G</span>}
+          </button>
+        </div>
+      )}
+
+      {/* diner bonus */}
+      {hud.wellFedLeft > 0 && (
+        <div className="pointer-events-none absolute left-1/2 top-9 -translate-x-1/2 rounded-full border border-amber-400/60 bg-[#090e1a]/90 px-3 py-1 text-[11px] font-bold text-amber-200">
+          🍔 Well fed · +25% XP · {Math.floor(hud.wellFedLeft / 60)}:{String(hud.wellFedLeft % 60).padStart(2, '0')}
         </div>
       )}
 

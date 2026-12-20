@@ -101,6 +101,23 @@ Crimes appear within ~150 m of you, 2–4 at a time, marked on the radar. Each t
 - **Movement ladder:** run → sprint → super-jump → wall-run → glide → flight (Act 2) → supersonic (Act 3).
 - **Cash:** cosmetics, gear mods (3 slots), safehouse upgrades, rebuilding damaged blocks (Trust).
 
+## 5c. Phone, places and cases (built)
+- **Opening:** your apartment teaches walking, jumping and the phone; you walk out to the mission.
+- **Phone:** message threads per contact, tap-to-reply, a city map (landmarks, doors, people, crimes, goal), Story, Powers.
+- **Characters:** tap one → Talk, or Give a mission item. Far away → you walk over first.
+- **Places you can enter** (stand on the blue ring, tap the button):
+
+| Place | District | What you can do |
+|---|---|---|
+| Your apartment | Old Brick Quarter | Sleep (full heal), Wardrobe |
+| Bell's Market | Old Brick Quarter | Shop |
+| 9th Precinct | Old Brick Quarter | Case board: 3 cases anywhere in the city, 1.5× pay |
+| Genesis Lab | Midtown | Research powers |
+| Dockside Diner | Harborfront | Eat ($35): full heal, +25% crime XP for 5 min |
+| Velvet Crown Casino | Velvet Row | Informant ($50): Velvet Row jobs, 2× pay |
+
+- **Landmarks** (one per district, on the map): Clock Tower, Velvet Crown Casino, Apex Tower, Sky Wheel, Power Plant, Lighthouse.
+
 ## 7b. Physics and models (built)
 - **Rapier physics:** debris tumbles and piles up; slams, explosions and charges flip traffic cars (they respawn after ~9 s).
 - **Astra hero:** 3 bodies, street clothes before the accident, suit after; power add-ons appear as you learn tomes (gauntlets, wings, halo…).

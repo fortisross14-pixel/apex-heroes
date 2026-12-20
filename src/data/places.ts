@@ -44,6 +44,26 @@ export interface PlaceExtra {
   look: 'clerk' | 'patron' | 'officer' | 'scientist';
 }
 
+/** Things you can do inside: stand on the blue ring and tap the button. */
+export type ServiceKind = 'rest' | 'wardrobe' | 'shop' | 'meal' | 'cases' | 'research' | 'tip';
+
+export interface PlaceService {
+  kind: ServiceKind;
+  /** where the hero stands (local) */
+  x: number;
+  z: number;
+}
+
+export const SERVICE_LABELS: Record<ServiceKind, string> = {
+  rest: 'Sleep',
+  wardrobe: 'Wardrobe',
+  shop: 'Shop',
+  meal: 'Eat · $35',
+  cases: 'Case board',
+  research: 'Research powers',
+  tip: 'Pay the informant',
+};
+
 export interface PlaceDef {
   id: string;
   name: string;
@@ -60,6 +80,7 @@ export interface PlaceDef {
   windows: number;
   furniture: Furniture[];
   people?: PlaceExtra[];
+  services?: PlaceService[];
 }
 
 export const PLACE_ORIGIN_X = 1000;
@@ -92,6 +113,10 @@ export const PLACES: PlaceDef[] = [
       { kind: 'laundry', x: -2.6, z: 1.2 },
       { kind: 'lamp', x: -1.6, z: 2.6 },
     ],
+    services: [
+      { kind: 'rest', x: -4.6, z: -0.8 },
+      { kind: 'wardrobe', x: -5.5, z: 1.4 },
+    ],
   },
   {
     id: 'bells_market',
@@ -120,6 +145,7 @@ export const PLACES: PlaceDef[] = [
       { x: 4.6, z: 2.9, yaw: -Math.PI / 2, look: 'clerk' },
       { x: -1.8, z: -0.2, yaw: 0.6, look: 'patron' },
     ],
+    services: [{ kind: 'shop', x: 3.8, z: 1.5 }],
   },
   {
     id: 'genesis_lab',
@@ -146,6 +172,7 @@ export const PLACES: PlaceDef[] = [
       { kind: 'plant', x: 7, z: 5 },
     ],
     people: [{ x: 4.6, z: -1.4, yaw: Math.PI, look: 'scientist' }],
+    services: [{ kind: 'research', x: -4.5, z: -1.7 }],
   },
   {
     id: 'precinct',
@@ -173,6 +200,7 @@ export const PLACES: PlaceDef[] = [
       { x: 0, z: 0.6, yaw: 0, look: 'officer' },
       { x: -4, z: -3.3, yaw: 0.3, look: 'officer' },
     ],
+    services: [{ kind: 'cases', x: -2.6, z: 2.7 }],
   },
   {
     id: 'harbor_diner',
@@ -199,6 +227,39 @@ export const PLACES: PlaceDef[] = [
       { x: -4.4, z: 0.8, yaw: Math.PI, look: 'patron' },
       { x: 2.4, z: 2.0, yaw: 0, look: 'patron' },
     ],
+    services: [{ kind: 'meal', x: 0, z: -1.7 }],
+  },
+  {
+    id: 'velvet_casino',
+    short: 'Casino',
+    name: 'Velvet Crown Casino',
+    district: 'velvet_row',
+    door: { x: -124, z: -47.4, yaw: 0 },
+    size: { w: 18, d: 13, h: 4.6 },
+    floor: '#4c0519',
+    wall: '#2e1065',
+    trim: '#eab308',
+    light: '#f5d0fe',
+    windows: 0,
+    furniture: [
+      { kind: 'table', x: -4.5, z: -2.5, color: '#15803d' },
+      { kind: 'table', x: 0, z: -2.5, color: '#15803d' },
+      { kind: 'table', x: 4.5, z: -2.5, color: '#15803d' },
+      { kind: 'chair', x: -4.5, z: -1.6, rot: 2 },
+      { kind: 'chair', x: 0, z: -1.6, rot: 2 },
+      { kind: 'counter', x: -5.5, z: 3.2, rot: 1, color: '#eab308' },
+      { kind: 'booth', x: 5.2, z: 2.6, color: '#7e22ce' },
+      { kind: 'plant', x: 7.8, z: -5.4 },
+      { kind: 'plant', x: -7.8, z: -5.4 },
+      { kind: 'lamp', x: 7.8, z: 5.2 },
+    ],
+    people: [
+      { x: -4.5, z: -3.5, yaw: 0, look: 'clerk' },
+      { x: 0, z: -3.5, yaw: 0, look: 'clerk' },
+      { x: 4.5, z: -1.6, yaw: Math.PI, look: 'patron' },
+      { x: -6.4, z: 3.2, yaw: Math.PI / 2, look: 'patron' },
+    ],
+    services: [{ kind: 'tip', x: -4.3, z: 3.2 }],
   },
 ];
 

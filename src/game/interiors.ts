@@ -292,6 +292,17 @@ export function buildPlace(def: PlaceDef): BuiltPlace {
   exitGlow.position.set(0, 0.03, d / 2 - 1.1);
   group.add(exitGlow);
 
+  // blue rings where you can do something (sleep, shop, eat…)
+  for (const sv of def.services ?? []) {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.55, 0.72, 24),
+      new THREE.MeshBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(sv.x, 0.035, sv.z);
+    group.add(ring);
+  }
+
   // windows on the side walls
   const sky = skylineTexture();
   const winMat = new THREE.MeshBasicMaterial({ map: sky, toneMapped: false });
