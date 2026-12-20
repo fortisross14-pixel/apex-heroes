@@ -51,3 +51,7 @@ Original vehicles by Astra for Apex Genesis. Sedan, taxi, van, sports car, bus, 
 ## Batch 6 — Street props and breakable variants
 
 Original tree, lamp, hydrant, crate, barrier, bench, kiosk, billboard, scaffolding, traffic light, bus stop, planter, trash bin and ATM by Astra for Apex Genesis. Each includes a separate physics version.
+
+## Batch 7 — Interior furniture and fixtures
+
+Original models and shared texture atlas by Astra for Apex Genesis. Includes bed, sofa, TV, counter, table, chair, shelf, plant, desk, rug, fridge, lab bench, canister, register, booth, locker, cell, laundry pile, floor lamp, card table, slot machine and bar counter.
