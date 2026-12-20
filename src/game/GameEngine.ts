@@ -30,6 +30,7 @@ import { buildHeroRig, HeroRig } from './heroBuilder';
 import { ActiveSpec, Kit, StatusApply } from '../data/tomes';
 import { compileKit, defaultPassives, heroAttachments, visualRanks } from './powerSystem';
 import { AttachmentId, HeroAnim, HeroModel, isHeroModelReady, preloadHeroModels } from './heroModel';
+import { EnemyModelFile, attachEnemyModel, playEnemyAnim, preloadEnemyModels, updateEnemyModel } from './enemyModels';
 import type { Physics } from './physics';
 import { buildAllPlaces, drawTv, setHeadlines, type BuiltPlace } from './interiors';
 import { placeAt } from '../data/places';
@@ -210,6 +211,8 @@ export class GameEngine {
   private wasGrounded = true;
 
   private enemies: EnemyEntity[] = [];
+  /** defeated enemies playing their death clip before removal */
+  private dyingEnemies: { e: EnemyEntity; t: number }[] = [];
   private projectiles: Projectile[] = [];
   private debris: DebrisPiece[] = [];
   private rings: ShockwaveRing[] = [];
@@ -353,6 +356,7 @@ export class GameEngine {
     this.container = container;
     this.progression = initialProgression;
     this.callbacks = callbacks;
+    void preloadEnemyModels();
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -1345,6 +1349,10 @@ export class GameEngine {
       enemy.crimeId = opts.crimeId;
       enemy.idleBeyond = 34;
     }
+    const file = this.enemyModelFor(enemy);
+    if (enemy.kind === 'brawler' && file === 'enemies/thug') enemy.name = 'Street Thug';
+    if (enemy.kind === 'brawler' && file === 'enemies/mobster') enemy.name = 'Velvet Mobster';
+    attachEnemyModel(enemy, file, enemy.keepParts ?? []);
     const tag = makeLabelSprite(
       `Lv ${level}`,
       DANGER_COLORS[dangerFor(level, this.progression.level)],
@@ -1373,6 +1381,40 @@ export class GameEngine {
     this.scene.add(enemy.mesh);
     this.enemies.push(enemy);
     return enemy;
+  }
+
+  /** Which of Astra's models an enemy uses (brawlers change look by district). */
+  private enemyModelFor(e: EnemyEntity): EnemyModelFile {
+    switch (e.kind) {
+      case 'brawler': {
+        const d = getDistrictAt(e.mesh.position.x, e.mesh.position.z).id;
+        if (this.currentQuestDef?.id === 'prologue' || d === 'brick_quarter' || d === 'meridian_green') return 'enemies/thug';
+        if (d === 'velvet_row') return 'enemies/mobster';
+        return 'enemies/brawler';
+      }
+      case 'boss_sledge':
+        return 'bosses/sledge';
+      case 'boss_krell':
+        return 'bosses/krell';
+      case 'boss_voss':
+        return e.phase >= 3 ? 'bosses/voss_apex' : 'bosses/voss';
+      default:
+        return `enemies/${e.kind}` as EnemyModelFile;
+    }
+  }
+
+  /** Defeated enemies with a model fall down before vanishing. */
+  private updateDyingEnemies(dt: number) {
+    for (let i = this.dyingEnemies.length - 1; i >= 0; i--) {
+      const d = this.dyingEnemies[i];
+      d.t -= dt;
+      updateEnemyModel(d.e, dt);
+      if (d.t < 0.4) d.e.mesh.position.y -= dt * 1.2;
+      if (d.t <= 0) {
+        this.scene.remove(d.e.mesh);
+        this.dyingEnemies.splice(i, 1);
+      }
+    }
   }
 
   // =========================================================================
@@ -3002,6 +3044,7 @@ export class GameEngine {
     const finalDmg = Math.max(1, Math.round(amount));
     enemy.hp -= finalDmg;
     enemy.hitFlashTimer = 0.14;
+    if (enemy.model && enemy.model.oneShot <= 0 && enemy.hp > 0) playEnemyAnim(enemy, 'hit', { speed: 1.4 });
     if (!enemy.isBoss && st.frozen <= 0) {
       enemy.velocity.x += knockX * 7.5;
       enemy.velocity.z += knockZ * 7.5;
@@ -3078,7 +3121,14 @@ export class GameEngine {
         this.scene.remove(enemy.telegraphRingMesh);
         enemy.telegraphRingMesh = null;
       }
-      this.scene.remove(enemy.mesh);
+      if (enemy.model && !surrendered) {
+        playEnemyAnim(enemy, 'death', { force: true });
+        for (const c of enemy.mesh.children) if (c !== enemy.model.root) c.visible = false;
+        enemy.model.root.visible = true;
+        this.dyingEnemies.push({ e: enemy, t: enemy.isBoss ? 2.4 : 1.6 });
+      } else {
+        this.scene.remove(enemy.mesh);
+      }
       this.callbacks.onGainRewards(enemy.rewardMoney, enemy.rewardXp, 0, 1);
       if (enemy.crimeId !== undefined) {
         this.onCrimeEnemyDown(enemy.crimeId);
@@ -3147,6 +3197,7 @@ export class GameEngine {
         boss.phase = 3;
         boss.speed = 9.4;
         boss.attackCooldown = 1.1;
+        if (attachEnemyModel(boss, 'bosses/voss_apex', boss.keepParts ?? [])) playEnemyAnim(boss, 'roar', { force: true });
         soundEngine.playBossPhase();
         this.shakeIntensity = 0.75;
         this.spawnShockwave(boss.mesh.position.x, 0.4, boss.mesh.position.z, 17, 0xef4444);
@@ -3604,6 +3655,7 @@ export class GameEngine {
       this.updatePlayerMovement(dt);
       this.updateHeroAnimation(dt);
       this.updateEnemies(dt);
+      this.updateDyingEnemies(dt);
       this.updateDashContacts();
       this.updateZones(dt);
       this.updateProjectiles(dt);
@@ -4037,6 +4089,7 @@ export class GameEngine {
         this.enemies.splice(i, 1);
         continue;
       }
+      updateEnemyModel(e, dt);
 
       // Update world HP bar billboard
       const hpRatio = Math.max(0, e.hp / e.maxHp);
@@ -4219,6 +4272,7 @@ export class GameEngine {
       if (e.attackTimer <= 0 && dist <= e.attackRange) {
         if (e.kind === 'brawler') {
           e.attackTimer = e.attackCooldown;
+          playEnemyAnim(e, Math.random() < 0.25 ? 'attack_heavy' : 'attack', { force: true });
           if (e.weaponArm) e.weaponArm.rotation.x = -1.2;
           soundEngine.playPunch(false);
           if (dist <= e.attackRange + 0.8 && this.playerPos.y < 2.6) {
@@ -4232,6 +4286,7 @@ export class GameEngine {
           e.telegraphRadius = e.phase === 2 ? 8.8 : 7.0;
           e.telegraphTarget.set(this.playerPos.x, 0, this.playerPos.z);
           e.telegraphLabel = 'SEISMIC HAMMER SLAM · DODGE RED RING!';
+          playEnemyAnim(e, 'slam', { force: true, speed: 1.15 / e.telegraphMax });
           soundEngine.playTelegraphWarning();
         } else if (e.kind === 'boss_krell') {
           if (Math.random() < 0.55) {
@@ -4241,9 +4296,11 @@ export class GameEngine {
             e.telegraphRadius = e.phase === 2 ? 10.0 : 8.0;
             e.telegraphTarget.set(this.playerPos.x, 0, this.playerPos.z);
             e.telegraphLabel = 'AEGIS SHOCKWAVE · EVADE DANGER ZONE!';
+            playEnemyAnim(e, 'attack_heavy', { force: true });
             soundEngine.playTelegraphWarning();
           } else {
             e.attackTimer = e.attackCooldown;
+            playEnemyAnim(e, 'chain_pull', { force: true });
             this.fireEnemyProjectile(e, 26, this.enemyDmg(e), 0x38bdf8, -0.1);
             this.fireEnemyProjectile(e, 26, this.enemyDmg(e), 0x38bdf8, 0.1);
           }
@@ -4253,6 +4310,7 @@ export class GameEngine {
             e.telegraphMax = 1.05;
             e.telegraphTimer = e.telegraphMax;
             e.telegraphLabel = 'APEX SOLAR BEAM · BLINK OR DASH!';
+            playEnemyAnim(e, 'cast', { force: true });
             soundEngine.playTelegraphWarning();
           } else {
             e.telegraphKind = 'slam';
@@ -4261,11 +4319,37 @@ export class GameEngine {
             e.telegraphRadius = e.phase === 3 ? 10.5 : 8.2;
             e.telegraphTarget.set(this.playerPos.x, 0, this.playerPos.z);
             e.telegraphLabel = 'APEX METEOR DETONATION · CLEAR ZONE!';
+            playEnemyAnim(e, e.model?.actions.has('throw') ? 'throw' : 'cast', { force: true });
             soundEngine.playTelegraphWarning();
           }
         } else {
-          // Drone, Sniper, Enforcer, Mech ranged plasma shot
+          // Drone, Sniper, Enforcer, Mech, Medic, Spark ranged attacks
           e.attackTimer = e.attackCooldown;
+          if (e.kind === 'medic') {
+            let patient: EnemyEntity | null = null;
+            for (const o of this.enemies) {
+              if (o === e || !o.alive || o.hp >= o.maxHp) continue;
+              if (Math.hypot(o.mesh.position.x - e.mesh.position.x, o.mesh.position.z - e.mesh.position.z) > 10) continue;
+              if (!patient || o.hp / o.maxHp < patient.hp / patient.maxHp) patient = o;
+            }
+            if (patient) {
+              const heal = Math.round(patient.maxHp * 0.15);
+              patient.hp = Math.min(patient.maxHp, patient.hp + heal);
+              playEnemyAnim(e, 'heal', { force: true });
+              this.spawnShockwave(patient.mesh.position.x, 0.3, patient.mesh.position.z, 2.6, 0x4ade80);
+              this.pushDamageTag(patient.mesh.position.x, patient.mesh.position.y + patient.height + 0.3, patient.mesh.position.z, `+${heal}`, 'heal');
+            } else {
+              playEnemyAnim(e, 'attack', { force: true });
+              this.fireEnemyProjectile(e, 24, this.enemyDmg(e), 0x4ade80, 0);
+            }
+            continue;
+          }
+          if (e.kind === 'spark') {
+            playEnemyAnim(e, 'cast', { force: true });
+            for (const off of [-0.16, 0, 0.16]) this.fireEnemyProjectile(e, 30, this.enemyDmg(e) * (off === 0 ? 1 : 0.6), 0xa855f7, off);
+            continue;
+          }
+          playEnemyAnim(e, e.kind === 'drone' ? 'shoot' : 'attack', { force: true });
           const speed = e.kind === 'sniper' ? 46 : e.kind === 'mech' ? 28 : 25;
           const color = e.kind === 'sniper' ? 0xef4444 : e.kind === 'enforcer' ? 0x38bdf8 : 0xf97316;
           this.fireEnemyProjectile(e, speed, this.enemyDmg(e), color, 0);
