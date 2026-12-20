@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { EnemyKind } from '../types/game';
+import type { EnemyModelState } from './enemyModels';
 
 export type BossTelegraphKind = 'slam' | 'beam' | 'barrage' | null;
 
@@ -68,6 +69,10 @@ export interface EnemyEntity {
   alive: boolean;
   /** Power-system statuses */
   st: EnemyStatus;
+  /** Astra's animated model, when loaded (the procedural body is hidden) */
+  model?: EnemyModelState;
+  /** parts that must stay visible when the model replaces the body */
+  keepParts?: THREE.Object3D[];
 }
 
 export interface EnemyStatus {
@@ -346,6 +351,37 @@ export function createEnemyEntity(kind: EnemyKind, x: number, z: number): EnemyE
     laserMesh.position.set(0.34, 1.48, 1.25);
     laserMesh.visible = false;
     root.add(laserMesh);
+  } else if (kind === 'medic' || kind === 'spark') {
+    const medic = kind === 'medic';
+    name = medic ? 'Vektor Medic' : 'Rogue Spark';
+    maxHp = medic ? 85 : 150;
+    speed = medic ? 7 : 8.8;
+    attackRange = medic ? 16 : 18;
+    attackCooldown = medic ? 2.3 : 1.5;
+    damage = medic ? 6 : 15;
+    rewardMoney = medic ? 34 : 64;
+    rewardXp = medic ? 40 : 76;
+    radius = 0.85;
+    height = 2.0;
+    const body = medic ? slateArmor : darkArmor;
+    const glow = medic ? new THREE.MeshStandardMaterial({ color: '#4ade80', emissive: '#22c55e', emissiveIntensity: 1.6 }) : new THREE.MeshStandardMaterial({ color: '#c084fc', emissive: '#a855f7', emissiveIntensity: 2 });
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.84, 0.42), body);
+    torso.position.y = 1.28;
+    torso.castShadow = true;
+    root.add(torso);
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.22, 0), body);
+    head.position.y = 1.92;
+    root.add(head);
+    const mark = new THREE.Mesh(medic ? new THREE.BoxGeometry(0.3, 0.3, 0.06) : new THREE.OctahedronGeometry(0.22), glow);
+    mark.position.set(0, 1.4, 0.24);
+    root.add(mark);
+    const lLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.84, 7), body);
+    lLeg.position.set(-0.2, 0.44, 0);
+    const rLeg = lLeg.clone();
+    rLeg.position.x = 0.2;
+    root.add(lLeg, rLeg);
+    leftLeg = lLeg;
+    rightLeg = rLeg;
   } else if (kind === 'enforcer') {
     name = 'Shield Enforcer';
     maxHp = 175;
@@ -748,5 +784,6 @@ export function createEnemyEntity(kind: EnemyKind, x: number, z: number): EnemyE
     homePos: new THREE.Vector3(x, 0, z),
     strafeSign: Math.random() > 0.5 ? 1 : -1,
     alive: true,
+    keepParts: [hpBarBg, hpBarFill, burnMesh, laserMesh, bossDomeMesh, frontalShieldMesh].filter((o): o is THREE.Mesh => !!o),
   };
 }

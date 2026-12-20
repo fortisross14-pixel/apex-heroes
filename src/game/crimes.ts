@@ -23,14 +23,15 @@ export const CRIME_TEMPLATES: CrimeTemplate[] = [
   { id: 'vandals', title: 'Vandal Gang', alert: 'Vandals are trashing the park!', districts: ['meridian_green'], pack: ['brawler', 'drone'], count: [3, 4], timer: null, crates: 2 },
   // Commercial / docks
   { id: 'store_robbery', title: 'Store Robbery', alert: 'Armed robbery at a corner store!', districts: ['brick_quarter', 'harborfront', 'midtown'], pack: ['brawler', 'enforcer'], count: [3, 4], timer: 70 },
-  { id: 'smuggling', title: 'Smuggling Run', alert: 'Smugglers are unloading contraband!', districts: ['harborfront'], pack: ['brawler', 'enforcer'], count: [3, 5], timer: null, crates: 3 },
+  { id: 'smuggling', title: 'Smuggling Run', alert: 'Smugglers are unloading contraband!', districts: ['harborfront'], pack: ['brawler', 'enforcer', 'medic'], count: [3, 5], timer: null, crates: 3 },
   // Industrial
-  { id: 'copper_theft', title: 'Copper Theft', alert: 'Crews are stripping power lines!', districts: ['rail_yard'], pack: ['brawler', 'enforcer', 'drone'], count: [3, 5], timer: 80 },
+  { id: 'copper_theft', title: 'Copper Theft', alert: 'Crews are stripping power lines!', districts: ['rail_yard'], pack: ['brawler', 'enforcer', 'drone', 'medic'], count: [3, 5], timer: 80 },
   { id: 'outpost', title: 'Syndicate Outpost', alert: 'Vektor set up a checkpoint!', districts: ['rail_yard', 'harborfront'], pack: ['enforcer', 'sniper', 'drone'], count: [4, 5], timer: null, crates: 2 },
   // Financial
-  { id: 'bank_robbery', title: 'Bank Robbery', alert: 'Bank robbery in progress!', districts: ['midtown'], pack: ['enforcer', 'sniper', 'brawler'], count: [4, 6], timer: 90 },
+  { id: 'bank_robbery', title: 'Bank Robbery', alert: 'Bank robbery in progress!', districts: ['midtown'], pack: ['enforcer', 'sniper', 'brawler', 'medic'], count: [4, 6], timer: 90 },
   { id: 'armored_heist', title: 'Armoured Truck Heist', alert: 'They’re cracking an armoured truck!', districts: ['midtown', 'rail_yard'], pack: ['enforcer', 'drone', 'mech'], count: [3, 5], timer: 75 },
   // Mafia
+  { id: 'rogue_spark', title: 'Rogue Spark', alert: 'Someone with powers is tearing up the street!', districts: ['harborfront', 'rail_yard', 'midtown', 'velvet_row'], pack: ['spark', 'brawler'], count: [2, 3], timer: null },
   { id: 'racket', title: 'Protection Racket', alert: 'Mob enforcers are squeezing a shop owner!', districts: ['velvet_row'], pack: ['enforcer', 'brawler', 'sniper'], count: [4, 6], timer: null },
   { id: 'casino_heist', title: 'Casino Heist', alert: 'A crew is robbing the casino vault!', districts: ['velvet_row'], pack: ['enforcer', 'sniper', 'mech'], count: [4, 6], timer: 90 },
   { id: 'hostages', title: 'Hostage Situation', alert: 'Gunmen are holding hostages!', districts: ['midtown'], pack: ['sniper', 'enforcer', 'drone'], count: [4, 6], timer: null },

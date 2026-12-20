@@ -102,6 +102,10 @@ export type EnemyKind =
   | 'sniper'
   | 'enforcer'
   | 'mech'
+  /** heals nearby crooks, weak shots */
+  | 'medic'
+  /** a rogue meta-human: fast, hard-hitting energy bolts */
+  | 'spark'
   | 'boss_sledge'
   | 'boss_krell'
   | 'boss_voss';
