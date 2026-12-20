@@ -494,6 +494,9 @@ export function heroAttachments(prog: PlayerProgression): string[] {
     if (t === 'fire') out.add('flare_orbs');
     if (t === 'frost') out.add('shards');
     if (t === 'water') out.add('collar');
+    if (t === 'lightning') out.add('conduits');
+    if (t === 'earth') out.add('gauntlets');
+    if (t === 'storms') out.add('ankle_fins');
     if (t === 'energy') out.add('conduits');
     if (t === 'space') out.add('phase_blades');
     if (t === 'telekinesis') out.add('visor');

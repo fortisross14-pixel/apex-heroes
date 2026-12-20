@@ -12,6 +12,8 @@ export interface EnemyEntity {
   crimeId?: number;
   /** AI stays idle while the hero is farther than this */
   idleBeyond?: number;
+  /** runs away toward this point and never attacks (the prologue's bag thief) */
+  fleeTo?: { x: number; z: number };
   kind: EnemyKind;
   name: string;
   bossTitle?: string;

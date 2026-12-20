@@ -980,6 +980,11 @@ export function buildCityWorld(textures: CityTextures): CityWorld {
   const crownGeo = new THREE.DodecahedronGeometry(1.75, 0);
   const crownMat = new THREE.MeshStandardMaterial({ color: '#22c55e', roughness: 0.82 });
 
+  // keep doorsteps clear: no tree within 8 m of a door you can use
+  for (let i = treeSpots.length - 1; i >= 0; i--) {
+    const [tx, tz] = treeSpots[i];
+    if (PLACES.some((p) => Math.hypot(tx - p.door.x, tz - p.door.z) < 8)) treeSpots.splice(i, 1);
+  }
   const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeSpots.length);
   const crownInst = new THREE.InstancedMesh(crownGeo, crownMat, treeSpots.length);
   trunkInst.castShadow = true;
@@ -1367,6 +1372,7 @@ export function buildCityWorld(textures: CityTextures): CityWorld {
         npc.markerMat.color.set('#10b981');
         npc.ringMat.color.set('#10b981');
       } else if (
+        prog.prologueDone &&
         nextMain &&
         nextMain.giverNpcId === npc.def.id &&
         activeQuest?.questId !== nextMain.id
@@ -1441,7 +1447,63 @@ export function buildCityWorld(textures: CityTextures): CityWorld {
   // =========================================================================
   // 12. THE WIDER CITY: street grid, dense blocks, skyline, traffic, crowds
   // =========================================================================
+  // places with a building of their own
+  const placeBuildings: { x: number; z: number; r: number }[] = [];
+  for (const p of PLACES) {
+    const b = p.building;
+    if (!b) continue;
+    const fx = Math.sin(p.door.yaw);
+    const fz = Math.cos(p.door.yaw);
+    const cx = p.door.x - fx * (b.d / 2 + 0.4);
+    const cz = p.door.z - fz * (b.d / 2 + 0.4);
+    const g = new THREE.Group();
+    g.position.set(cx, 0, cz);
+    g.rotation.y = p.door.yaw;
+    const wallMat = new THREE.MeshStandardMaterial({ map: textures.glassTowerMap.clone(), color: b.color, roughness: 0.35, metalness: 0.3 });
+    wallMat.map!.repeat.set(b.w / 8, b.h / 8);
+    wallMat.map!.needsUpdate = true;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), wallMat);
+    body.position.y = b.h / 2;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    g.add(body);
+    // glowing base band and entrance canopy
+    const accent = new THREE.MeshStandardMaterial({ color: b.signColor, emissive: b.signColor, emissiveIntensity: 0.6 });
+    const band = new THREE.Mesh(new THREE.BoxGeometry(b.w + 0.2, 0.5, b.d + 0.2), accent);
+    band.position.y = 4.6;
+    g.add(band);
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(5, 0.3, 2.2), accent);
+    canopy.position.set(0, 3.4, b.d / 2 + 1.1);
+    g.add(canopy);
+    // sign
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 96;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, 0, 512, 96);
+    ctx.fillStyle = b.signColor;
+    ctx.font = 'bold 58px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(b.sign, 256, 50);
+    const signTex = new THREE.CanvasTexture(c);
+    signTex.colorSpace = THREE.SRGBColorSpace;
+    const sign = new THREE.Mesh(
+      new THREE.PlaneGeometry(10, 1.9),
+      new THREE.MeshStandardMaterial({ map: signTex, emissive: '#ffffff', emissiveMap: signTex, emissiveIntensity: 0.9 }),
+    );
+    sign.position.set(0, 6.4, b.d / 2 + 0.06);
+    g.add(sign);
+    group.add(g);
+    const hw = Math.abs(fx) > 0.5 ? b.d / 2 : b.w / 2;
+    const hd = Math.abs(fx) > 0.5 ? b.w / 2 : b.d / 2;
+    colliders.push({ minX: cx - hw, maxX: cx + hw, minZ: cz - hd, maxZ: cz + hd, height: b.h });
+    placeBuildings.push({ x: cx, z: cz, r: Math.max(b.w, b.d) / 2 + 2 });
+  }
+
   const protectedSpots: { x: number; z: number; r: number }[] = [
+    ...placeBuildings,
     ...NPCS.map((n) => ({ x: n.position.x, z: n.position.z, r: 5 })),
     ...PLACES.map((p) => ({ x: p.door.x, z: p.door.z, r: 4 })),
     // keep a clear path from each door to the street

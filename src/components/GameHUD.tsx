@@ -45,6 +45,8 @@ interface GameHUDProps {
   events: FloatingEventNotice[];
   commsMessage: CommsMessage | null;
   districtBanner: DistrictInfo | null;
+  /** big 'new objective' card for a few seconds when a story step starts */
+  objective?: { quest: string; step: string; title: string; text: string } | null;
   muted: boolean;
   touchMode: boolean;
   onToggleMute: () => void;
@@ -69,6 +71,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   events,
   commsMessage,
   districtBanner,
+  objective,
   muted,
   touchMode,
   onToggleMute,
@@ -390,6 +393,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
+        {/* New objective */}
+        {objective && !hud.boss && (
+          <div key={objective.title} className="w-full animate-[fadeIn_0.4s_ease] rounded-xl [@media(max-height:480px)]:hidden border border-amber-400/60 bg-[#090e1a]/95 px-3.5 py-2 text-center shadow-xl">
+            <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-amber-300">
+              New objective · {objective.step}
+            </div>
+            <div className="font-display text-base font-bold text-white sm:text-lg">{objective.title}</div>
+            <p className="text-[11px] leading-snug text-slate-300 sm:text-xs">{objective.text}</p>
+          </div>
+        )}
+
         {/* Non-Blocking Radio Comms Dispatch */}
         {commsMessage && (
           <div
@@ -504,7 +518,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
         {/* Active Multi-Step Quest Card (Tap header to collapse on phones) */}
         {!showCrimeInstead && (
-        <div className="w-44 rounded-xl border border-white/15 bg-[#090e1a]/90 p-2.5 shadow-xl sm:w-72 sm:p-3.5">
+        <div className={`w-44 rounded-xl border bg-[#090e1a]/90 p-2.5 shadow-xl transition-colors sm:w-72 sm:p-3.5 ${objective ? 'border-amber-300 ring-2 ring-amber-400/60' : 'border-white/15'}`}>
           {hud.activeQuest && !hud.activeQuest.completed ? (
             <>
               <button
@@ -513,6 +527,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 className="flex w-full items-center justify-between gap-1.5 text-left"
               >
                 <span className="truncate text-[9px] font-bold uppercase tracking-wider text-amber-400 sm:text-[10px]">
+                  {objective && <span className="mr-1 rounded bg-amber-400 px-1 text-[8px] text-black sm:text-[9px]">NEW</span>}
                   Step {hud.activeQuest.stepIndex + 1}/{hud.activeQuest.totalSteps}
                 </span>
                 <span className="flex items-center gap-1 font-mono-num text-[10px] font-bold text-cyan-300 sm:text-[11px]">

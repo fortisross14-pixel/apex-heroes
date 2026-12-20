@@ -73,7 +73,16 @@ export interface HeroProfile {
   starterAccent: string;
   /** Genesis strain chosen after the accident: the only branch that can reach tiers III-IV */
   strain?: string;
+  /** Hero look, set in the origin screen and the apartment wardrobe */
+  uniform?: HeroUniform;
+  mask?: boolean;
+  cloak?: boolean;
+  /** suit and trim colours; when unset the equipped shop suit's colours are used */
+  suitColor?: string;
+  trimColor?: string;
 }
+
+export type HeroUniform = 'classic' | 'armored' | 'stealth';
 
 export type DistrictId =
   | 'brick_quarter'
@@ -163,6 +172,8 @@ export interface QuestSpawnPlan {
   barriers?: number;
   relays?: number;
   pylons?: number;
+  /** a bag thief who runs toward this point; catch him (no fight) */
+  thief?: { x: number; z: number };
 }
 
 export interface QuestStepDef {
@@ -440,6 +451,10 @@ export interface HudSnapshot {
   wellFedLeft: number;
   /** in-game time, e.g. "7:42 AM" */
   clock: string;
+  walkMode: boolean;
+  lockEnabled: boolean;
+  /** name of the enemy you're locked on to */
+  lockTarget: string | null;
   /** quest items carried */
   items: { id: string; name: string }[];
   /** metres to the current goal (through doors), null if none */

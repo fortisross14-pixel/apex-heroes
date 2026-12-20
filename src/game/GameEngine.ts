@@ -39,6 +39,7 @@ import { buildAllPlaces, drawTv, setHeadlines, type BuiltPlace } from './interio
 import { placeAt } from '../data/places';
 import type { MapData } from '../components/PhoneModal';
 import { COSMETIC_CATALOG } from '../data/cosmetics';
+import { uniformColors } from './heroGear';
 import { createCityTextures } from './textures';
 
 interface Projectile {
@@ -119,6 +120,8 @@ export interface EngineCallbacks {
   onScriptedLoss: (speaker: string, lines: string[]) => void;
   /** trust / fear moved because of something you did in the world */
   onReputation: (d: { trust?: number; fear?: number }, reason: string) => void;
+  /** a new story step started: show it big for a moment */
+  onObjective: (o: { quest: string; step: string; title: string; text: string }) => void;
 }
 
 const MAX_DEBRIS = 90;
@@ -216,6 +219,14 @@ export class GameEngine {
   private enemies: EnemyEntity[] = [];
   /** defeated enemies playing their death clip before removal */
   private dyingEnemies: { e: EnemyEntity; t: number }[] = [];
+  /** walk instead of run (HUD toggle) */
+  public walkMode = false;
+  /** combat lock-on: face this enemy, camera looks past you at it */
+  private lockTarget: EnemyEntity | null = null;
+  public lockEnabled = true;
+  private lockRing: THREE.Mesh | null = null;
+  /** -1 backing away, 0 strafing, 1 moving toward the target (for the hero's legs) */
+  private lockMoveDir = 0;
   /** shop staff and patrons inside places */
   private decorPeople: PersonModel[] = [];
   private projectiles: Projectile[] = [];
@@ -875,6 +886,7 @@ export class GameEngine {
       }
     }
     if (this.heroModel && b < 4 && !this.heroModel.busy) this.heroModel.play('idle');
+    this.heroModel?.setMotion(Math.hypot(this.playerVel.x, this.playerVel.z));
     this.heroModel?.update(dt);
     this.updateVfx(dt);
     // slow cinematic orbit around you and the core
@@ -948,17 +960,32 @@ export class GameEngine {
     this.inside = null;
     const d = pl.def.door;
     this.playerVel.set(0, 0, 0);
-    this.playerPos.set(d.x + Math.sin(d.yaw) * 4, 0, d.z + Math.cos(d.yaw) * 4);
+    this.playerPos.set(d.x + Math.sin(d.yaw) * 5, 0, d.z + Math.cos(d.yaw) * 5);
     this.playerYaw = d.yaw;
     // camera at an angle so the wall behind you doesn't squeeze it
     this.cameraYaw = d.yaw + Math.PI + 0.7;
-    this.cameraPitch = 0.24;
+    // finish "leave the building" first, so we aim at the NEXT goal, not the door behind us
+    this.advanceObjectiveWhere((o) => o.targetKind === 'leave_place' && (!o.targetPlaceId || o.targetPlaceId === pl.def.id));
+    // if there's somewhere to go, look that way
+    const goal = this.activeQuest && !this.activeQuest.completed ? this.activeQuest.waypoint : this.storyGuideTarget;
+    if (goal) {
+      const g = this.resolveOutdoor(goal);
+      const gx = g.x - this.playerPos.x;
+      const gz = g.z - this.playerPos.z;
+      if (Math.hypot(gx, gz) > 3) {
+        this.playerYaw = Math.atan2(gx, gz);
+        // stay on the street side of the door so the building is never between you and the camera
+        const toGoal = Math.atan2(-gx, -gz);
+        const diff = Math.atan2(Math.sin(toGoal - d.yaw), Math.cos(toGoal - d.yaw));
+        this.cameraYaw = Math.abs(diff) < Math.PI / 2 ? toGoal : d.yaw + Math.PI + Math.sign(diff || 1) * 0.9;
+      }
+    }
+    this.cameraPitch = 0.3;
     this.manualLookCooldown = 0;
     this.heroRig.root.position.copy(this.playerPos);
     this.snapCameraBehindPlayer();
     soundEngine.playDash();
     this.lastDistrictId = '';
-    this.advanceObjectiveWhere((o) => o.targetKind === 'leave_place' && (!o.targetPlaceId || o.targetPlaceId === pl.def.id));
     this.syncWaypointBeacon();
     this.emitHud();
   }
@@ -1222,6 +1249,24 @@ export class GameEngine {
   private tapAt(clientX: number, clientY: number) {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+    // tapped near an enemy: lock on to it
+    let tapped: EnemyEntity | null = null;
+    let best = 0.12;
+    for (const e of this.enemies) {
+      if (!e.alive || e.fleeTo) continue;
+      _projVec.set(e.mesh.position.x, e.mesh.position.y + e.height * 0.6, e.mesh.position.z).project(this.camera);
+      if (_projVec.z > 1) continue;
+      const d = Math.hypot(_projVec.x - ndc.x, (_projVec.y - ndc.y) * (rect.height / rect.width));
+      if (d < best) {
+        best = d;
+        tapped = e;
+      }
+    }
+    if (tapped) {
+      this.lockEnabled = true;
+      this.setLockTarget(tapped);
+      return;
+    }
     this.raycaster.setFromCamera(ndc, this.camera);
     const meshes = this.city.npcs.filter((n) => n.mesh.visible).map((n) => n.mesh);
     const hits = this.raycaster.intersectObjects(meshes, true);
@@ -1311,6 +1356,61 @@ export class GameEngine {
     else if (slot === 'teleport') this.castSlot(2);
     else if (slot === 'mending') this.castSlot(3);
     else if (slot === 'dash') this.performDash();
+  }
+
+  public toggleWalk() {
+    this.walkMode = !this.walkMode;
+    this.emitHud();
+  }
+
+  /** Lock button: on/off. Turning it on grabs the nearest enemy right away. */
+  public toggleLock() {
+    this.lockEnabled = !this.lockEnabled;
+    if (!this.lockEnabled) this.setLockTarget(null);
+    else this.setLockTarget(this.nearestLockable(18));
+    this.emitHud();
+  }
+
+  private nearestLockable(range: number, except?: EnemyEntity | null): EnemyEntity | null {
+    let best: EnemyEntity | null = null;
+    let bd = range;
+    for (const e of this.enemies) {
+      if (!e.alive || e === except || e.fleeTo) continue;
+      const d = Math.hypot(e.mesh.position.x - this.playerPos.x, e.mesh.position.z - this.playerPos.z);
+      if (d < bd) {
+        bd = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  private setLockTarget(e: EnemyEntity | null) {
+    this.lockTarget = e;
+    if (!this.lockRing) {
+      this.lockRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.9, 1.15, 32),
+        new THREE.MeshBasicMaterial({ color: '#f43f5e', transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false }),
+      );
+      this.lockRing.rotation.x = -Math.PI / 2;
+      this.scene.add(this.lockRing);
+    }
+    this.lockRing.visible = !!e;
+  }
+
+  /** keep the lock on someone who's still fighting; switch when they drop */
+  private updateLockOn(dt: number) {
+    let t = this.lockTarget;
+    if (t && (!t.alive || Math.hypot(t.mesh.position.x - this.playerPos.x, t.mesh.position.z - this.playerPos.z) > 26)) t = null;
+    if (!t && this.lockEnabled && !this.isFlying && !this.inside) t = this.nearestLockable(t === null && this.lockTarget ? 16 : 11, this.lockTarget);
+    if (this.isFlying || this.inside) t = null;
+    if (t !== this.lockTarget) this.setLockTarget(t);
+    if (t && this.lockRing) {
+      const s = (t.radius ?? 0.8) * 1.4 + Math.sin(this.elapsedTime * 6) * 0.08;
+      this.lockRing.scale.set(s, s, 1);
+      this.lockRing.position.set(t.mesh.position.x, 0.08, t.mesh.position.z);
+      this.lockRing.rotation.z += dt * 1.5;
+    }
   }
 
   public setVirtualMove(x: number, y: number) {
@@ -1441,6 +1541,13 @@ export class GameEngine {
         }
       };
 
+      if (plan.thief) {
+        const pos = this.findSafeSpot(cx + 4, cz - 4);
+        const t = this.spawnEnemy('brawler', pos.x, pos.z, 1, { hpMul: 0.05 });
+        t.name = 'Bag thief';
+        t.fleeTo = plan.thief;
+        t.speed = 8.2;
+      }
       if (plan.drones) spawnCluster('drone', plan.drones, 5, 13);
       if (plan.brawlers) spawnCluster('brawler', plan.brawlers, 4, 11);
       if (plan.snipers) spawnCluster('sniper', plan.snipers, 10, 17);
@@ -1470,6 +1577,12 @@ export class GameEngine {
     }
 
     this.city.updateNpcMarkers(this.progression, this.activeQuest);
+    this.callbacks.onObjective({
+      quest: quest.title,
+      step: `Step ${stepIndex + 1} of ${quest.steps.length}`,
+      title: step.title,
+      text: step.instruction,
+    });
     this.emitHud();
   }
 
@@ -1495,10 +1608,6 @@ export class GameEngine {
     const nextIdx = this.activeQuest.stepIndex + 1;
     if (nextIdx < this.currentQuestDef.steps.length) {
       soundEngine.playUnlock();
-      this.callbacks.onEvent(
-        `Step ${nextIdx}/${this.currentQuestDef.steps.length} Complete · Advancing!`,
-        'mission',
-      );
       this.loadQuestStep(this.currentQuestDef, nextIdx);
     } else {
       this.activeQuest.completed = true;
@@ -1688,11 +1797,16 @@ export class GameEngine {
     const suit = COSMETIC_CATALOG.find((c) => c.id === cos.suit) ?? COSMETIC_CATALOG[0];
     const aura = COSMETIC_CATALOG.find((c) => c.id === cos.aura);
     const powered = this.progression.prologueDone && (this.progression.powers?.tomes.length ?? 0) > 0;
+    const uniform = prof.uniform ?? 'classic';
+    const cols = uniformColors(uniform, prof.suitColor ?? suit.primaryColor, prof.trimColor ?? suit.secondaryColor);
     const model = new HeroModel({
       build,
-      primary: suit.primaryColor,
-      secondary: suit.secondaryColor,
-      accent: cos.aura === 'aura_cyan' || !aura ? prof.starterAccent : aura.primaryColor,
+      uniform,
+      mask: !!prof.mask,
+      cloak: !!prof.cloak,
+      primary: cols.primary,
+      secondary: cols.secondary,
+      accent: prof.starterAccent,
       skin: prof.skinTone,
       hair: prof.hairColor,
       powered,
@@ -1730,8 +1844,8 @@ export class GameEngine {
         m.play(hovering ? 'glide' : this.playerVel.y > 0 ? 'jump' : 'fall', 1, 0.2);
       } else if (landed) m.play('land', 1.6, 0.05);
       else if (speed > 15) m.play('sprint', speed / 18, 0.2);
-      else if (speed > 6.5) m.play('run', speed / 11, 0.2);
-      else if (speed > 0.6) m.play('walk', Math.max(0.6, speed / 4), 0.2);
+      else if (speed > 6.5) m.play('run', (speed / 11) * (this.lockTarget && this.lockMoveDir < 0 ? -1 : 1), 0.2);
+      else if (speed > 0.6) m.play('walk', Math.max(0.6, speed / 4) * (this.lockTarget && this.lockMoveDir < 0 ? -1 : 1), 0.2);
       else m.play('idle', 1, 0.3);
     }
     m.update(dt);
@@ -1958,7 +2072,7 @@ export class GameEngine {
     if (!this.executeActive(a)) return;
     const animFor: Record<string, HeroAnim> = { bolt: 'cast_flare', nova: a.heavy ? 'slam' : 'cast_flare', blink: 'teleport', gate: 'teleport', heal: 'cast_heal', shield: 'cast_heal', buff: 'cast_heal', throw: 'throw', command: 'cast_flare', zone: 'cast_heal', dive: 'jump', charge: 'sprint' };
     const fxByTome: Partial<Record<string, FxName>> = {
-      fire: 'fire', frost: 'frost', water: 'water', energy: 'magic', space: 'magic', telekinesis: 'mind', domination: 'mind',
+      fire: 'fire', frost: 'frost', water: 'water', lightning: 'magic', earth: 'crash', storms: 'water', energy: 'magic', space: 'magic', telekinesis: 'mind', domination: 'mind',
     };
     const fx = fxByTome[a.tome];
     if (fx) soundEngine.playFx(fx, 0.8);
@@ -3870,6 +3984,16 @@ export class GameEngine {
       return;
     }
 
+    if (this.isPaused && this.showcase) {
+      // wardrobe: hero stays animated, camera shows the front
+      this.heroRig.root.position.copy(this.playerPos);
+      this.heroRig.root.rotation.y = this.playerYaw;
+      this.heroModel?.setMotion(0);
+      this.heroModel?.update(dt);
+      this.updateShowcaseCamera(dt);
+      return;
+    }
+    if (this.isPaused && this.inside) return; // an orbit would leave the room
     if (this.isPaused) {
       // Sweeping sunlit skyline camera orbit on Main Menu / Modals
       this.titleOrbitAngle += dt * 0.14;
@@ -3882,6 +4006,7 @@ export class GameEngine {
 
     if (!this.gameOver) {
       this.updateCooldownsAndRegen(dt);
+      this.updateLockOn(dt);
       this.updatePlayerMovement(dt);
       this.updateHeroAnimation(dt);
       this.updateEnemies(dt);
@@ -4073,10 +4198,30 @@ export class GameEngine {
     }
 
     const inputLen = Math.hypot(moveX, moveZ);
-    const analogMag = Math.min(1, inputLen);
+    let analogMag = Math.min(1, inputLen);
+    if (this.walkMode && !this.isFlying) analogMag = Math.min(analogMag, 0.38);
+    const lock = this.lockTarget;
+    if (lock) {
+      // locked on: always face the enemy, whatever way you move
+      const tx = lock.mesh.position.x - this.playerPos.x;
+      const tz = lock.mesh.position.z - this.playerPos.z;
+      let diff = Math.atan2(tx, tz) - this.playerYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      this.playerYaw += diff * Math.min(1, dt * 14);
+      if (inputLen > 0.01) {
+        const tl = Math.hypot(tx, tz) || 1;
+        const along = (moveX * tx + moveZ * tz) / (inputLen * tl);
+        this.lockMoveDir = along > 0.45 ? 1 : along < -0.45 ? -1 : 0;
+        // combat footwork: a little slower, backing off slower still
+        analogMag *= this.lockMoveDir < 0 ? 0.62 : 0.8;
+      }
+    }
     if (inputLen > 0.01) {
       moveX /= inputLen;
       moveZ /= inputLen;
+    }
+    if (inputLen > 0.01 && !lock) {
       const desiredYaw = Math.atan2(moveX, moveZ);
       let diff = desiredYaw - this.playerYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
@@ -4388,6 +4533,37 @@ export class GameEngine {
 
       if (e.idleBeyond && dist > e.idleBeyond) {
         if (e.laserMesh) e.laserMesh.visible = false;
+        continue;
+      }
+
+      // The bag thief: runs for it, slows down when you fall behind, gives up when you catch him
+      if (e.fleeTo) {
+        const tx = e.fleeTo.x - e.mesh.position.x;
+        const tz = e.fleeTo.z - e.mesh.position.z;
+        const td = Math.hypot(tx, tz);
+        if (dist < 2.6) {
+          this.killEnemy(e, true);
+          this.callbacks.onComms({ speaker: 'Bag thief', role: 'Caught', text: 'Okay, okay! Take the stupid bag!', accent: '#f59e0b' });
+          continue;
+        }
+        // run away from you, but along the street toward his hideout
+        let mx = -dirX * 0.45 + (td > 1 ? (tx / td) * 0.55 : 0);
+        let mz = -dirZ * 0.45 + (td > 1 ? (tz / td) * 0.55 : 0);
+        const ml = Math.hypot(mx, mz) || 1;
+        mx /= ml;
+        mz /= ml;
+        const pace = dist > 26 ? 0.25 : dist > 16 ? 0.7 : 1;
+        const nx = e.mesh.position.x + mx * e.speed * pace * slow * dt;
+        const nz = e.mesh.position.z + mz * e.speed * pace * slow * dt;
+        const blocked = (x: number, z: number) =>
+          this.city.colliders.some((b) => x > b.minX - 0.6 && x < b.maxX + 0.6 && z > b.minZ - 0.6 && z < b.maxZ + 0.6);
+        // slide along walls instead of walking into them
+        if (!blocked(nx, nz)) {
+          e.mesh.position.x = nx;
+          e.mesh.position.z = nz;
+        } else if (!blocked(nx, e.mesh.position.z)) e.mesh.position.x = nx;
+        else if (!blocked(e.mesh.position.x, nz)) e.mesh.position.z = nz;
+        e.mesh.rotation.y = Math.atan2(mx, mz);
         continue;
       }
 
@@ -5007,7 +5183,21 @@ export class GameEngine {
     }
   }
 
+  /** Wardrobe / origin preview: swing round to show the hero from the front */
+  public showcase = false;
+
   private updateCamera(dt: number) {
+    if (this.showcase) return this.updateShowcaseCamera(dt);
+    const lockT = this.lockTarget;
+    if (lockT && this.lookTouchId === null) {
+      // swing the camera onto the line from the enemy through you
+      const want = Math.atan2(this.playerPos.x - lockT.mesh.position.x, this.playerPos.z - lockT.mesh.position.z);
+      let d = want - this.cameraYaw;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      this.cameraYaw += d * Math.min(1, dt * 5);
+      this.cameraPitch += (0.22 - this.cameraPitch) * Math.min(1, dt * 3);
+    }
     const portraitExtra = this.isPortraitViewport ? 2.4 : 0;
     let camDist = (this.isFlying ? 9.4 : 7.4) + portraitExtra;
     if (this.inside) camDist = this.isPortraitViewport ? 5.2 : 4.4;
@@ -5060,13 +5250,52 @@ export class GameEngine {
 
     this.camera.position.lerp(_tmpVec.set(desiredX, desiredY, desiredZ), Math.min(1, dt * 14));
     if (this.sun) {
-      this.sun.position.set(this.playerPos.x + 58, 92, this.playerPos.z + 46);
       this.sun.target.position.set(this.playerPos.x, 0, this.playerPos.z);
+      this.sun.position.copy(this.sun.target.position).addScaledVector(this.atmo.sunDir, 120);
     }
+    if (lockT) {
+      // look at a point between you and the enemy so both stay on screen
+      const k = 0.4;
+      this.camera.lookAt(
+        this.playerPos.x + (lockT.mesh.position.x - this.playerPos.x) * k,
+        this.playerPos.y + 1.4,
+        this.playerPos.z + (lockT.mesh.position.z - this.playerPos.z) * k,
+      );
+    } else {
+      this.camera.lookAt(
+        this.playerPos.x + fwdX * 1.4,
+        this.playerPos.y + 1.65,
+        this.playerPos.z + fwdZ * 1.4,
+      );
+    }
+  }
+
+  private updateShowcaseCamera(dt: number) {
+    let d = this.playerYaw + 0.35 - this.cameraYaw;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    this.cameraYaw += d * Math.min(1, dt * 4);
+    const portrait = this.isPortraitViewport;
+    const dist = portrait ? 4.6 : 3.6;
+    const want = _tmpVec.set(
+      this.playerPos.x + Math.sin(this.cameraYaw) * dist,
+      this.playerPos.y + 1.5,
+      this.playerPos.z + Math.cos(this.cameraYaw) * dist,
+    );
+    if (this.inside) {
+      const b = this.inside.bounds;
+      want.x = Math.max(b.minX - 0.1, Math.min(b.maxX + 0.1, want.x));
+      want.z = Math.max(b.minZ - 0.1, Math.min(b.maxZ + 0.1, want.z));
+    }
+    this.camera.position.lerp(want, Math.min(1, dt * 6));
+    // keep the hero clear of the wardrobe panel: higher on phones held upright, to the right otherwise
+    const rx = Math.cos(this.cameraYaw);
+    const rz = -Math.sin(this.cameraYaw);
+    const side = portrait ? 0 : 1.1;
     this.camera.lookAt(
-      this.playerPos.x + fwdX * 1.4,
-      this.playerPos.y + 1.65,
-      this.playerPos.z + fwdZ * 1.4,
+      this.playerPos.x - rx * side,
+      this.playerPos.y + (portrait ? 0.35 : 1.05),
+      this.playerPos.z - rz * side,
     );
   }
 
@@ -5224,6 +5453,9 @@ export class GameEngine {
       servicePrompt: this.doorPrompt ? null : this.servicePrompt,
       wellFedLeft: Math.max(0, Math.round(this.wellFedUntil - this.elapsedTime)),
       clock: this.atmo.clock(),
+      walkMode: this.walkMode,
+      lockEnabled: this.lockEnabled,
+      lockTarget: this.lockTarget?.name ?? null,
       items: this.heldItems.map((i) => ({ ...i })),
       goalDistance: this.goalDistance(),
     };

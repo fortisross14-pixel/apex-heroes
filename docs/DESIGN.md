@@ -59,8 +59,8 @@ Crimes appear within ~150 m of you, 2–4 at a time, marked on the radar. Each t
 
 ## 5b. Opening (built)
 1. **Your apartment** (Tue 7:42 AM, Old Brick Quarter). TV news: Genesis Lab, Vektor thefts, Voss. Phone: Mom about rent, then Jules from Swift Couriers with a rush job. Pick a reply, tap *Head out*.
-2. **Last Delivery:** courier with no powers. Bell's Market → plaza muggers → Genesis Lab. Dr. Thorne warns the parcel is unstable; it bursts (white-out).
-3. **Origin choice:** Strain (Physical / Mind / Elemental / Magic) → starter tome → name and look. Wake in Old Brick Quarter; street crimes switch on.
+2. **Last Delivery:** courier with no powers, no fighting. Pick up the parcel from Marcus (Old Brick Quarter) → run north through Meridian Green → chase a bag thief toward Midtown → Genesis Labs tower in Midtown (its own building). Dr. Thorne takes the parcel; it bursts.
+3. **Origin choice:** Strain (Physical / Mind / Elemental / Magic) → starter tome → name and look (uniform Classic/Armored/Stealth, mask, cloak, suit/trim/glow colours; changeable later at the apartment wardrobe). Wake in Old Brick Quarter; street crimes switch on.
 
 ## 6. Main story (3 acts, ~3–4 h)
 **Premise.** The Genesis lab blast seeded powers in dozens of people. Director Voss's Vektor Syndicate hunts these "sparks" to harvest them. You are the first to wake.
@@ -113,7 +113,7 @@ Both 0–100. Start: Trust 50, Fear 10. Shown on the phone home screen.
 | Strain | Tomes playable now | Later |
 |---|---|---|
 | Physical | Might, Flight | Speed, Durability… |
-| Elemental | Fire, Frost, Water | Earth, Storm… |
+| Elemental | Fire, Frost, Water, Lightning, Earth, Air | — |
 | Magic | Energy, Space | Light, Shadow… |
 | Mind | Telekinesis, Domination | Precognition… |
 
@@ -163,7 +163,9 @@ Both 0–100. Start: Trust 50, Fear 10. Shown on the phone home screen.
 - Collateral near civilians lowers Trust; pulling people from danger raises it.
 
 ## 9. Combat feel
-Tap-to-lock-on, perfect dodge with slow-motion, counters on telegraphed attacks, grab-and-throw (enemies, cars), environment kills, a combo meter that charges a super move. Hit-stop, shake, impact rings. Bosses have 3 phases that change the arena.
+**Built:** lock-on (auto within 11 m, tap an enemy, or the Lock button): the camera keeps the enemy in view and the hero faces it, backing away walks backwards. Walk/Run toggle above the stick.
+
+Planned: perfect dodge with slow-motion, counters on telegraphed attacks, grab-and-throw (enemies, cars), environment kills, a combo meter that charges a super move. Hit-stop, shake, impact rings. Bosses have 3 phases that change the arena.
 
 ## 10. Touch controls (phone and tablet)
 - Left thumb: move stick (auto-sprint at full tilt). Right thumb: drag to look, attack button, 4 power buttons, jump, dodge.

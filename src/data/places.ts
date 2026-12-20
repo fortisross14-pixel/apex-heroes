@@ -72,6 +72,8 @@ export interface PlaceDef {
   district: DistrictId;
   /** street door: where the hero stands outside, facing away from the building */
   door: { x: number; z: number; yaw: number };
+  /** a building of its own in the city (for places away from the old core blocks) */
+  building?: { w: number; d: number; h: number; color: string; sign: string; signColor: string };
   size: { w: number; d: number; h: number };
   floor: string;
   wall: string;
@@ -152,7 +154,9 @@ export const PLACES: PlaceDef[] = [
     short: 'Genesis Lab',
     name: 'Genesis Lab',
     district: 'midtown',
-    door: { x: -29.1, z: -14, yaw: Math.PI / 2 },
+    // its own tower in Midtown, across town from home: the prologue is a real trip
+    door: { x: -66, z: -85.4, yaw: Math.PI },
+    building: { w: 18, d: 14, h: 26, color: '#e2f3f0', sign: 'GENESIS LABS', signColor: '#10b981' },
     size: { w: 16, d: 12, h: 4.4 },
     floor: '#e2e8f0',
     wall: '#f8fafc',

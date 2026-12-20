@@ -13,7 +13,7 @@ export const THORNE_LAB_SPOT = placePoint('genesis_lab', 2, 0.4);
 export const VANCE_SPOT = placePoint('precinct', 0, 0.6);
 export const PRECINCT_DOOR = { x: PLACE_INDEX.precinct.door.x, z: PLACE_INDEX.precinct.door.z };
 /** street outside the lab door, where Vektor loads the canisters */
-export const LAB_STREET = { x: -18, z: -12 };
+export const LAB_STREET = { x: -66, z: -92 };
 /** where Sledge's crew keeps Kai, by the cranes */
 export const KAI_SPOT = { x: 16, z: 50 };
 
@@ -93,42 +93,42 @@ export const PROLOGUE_QUEST: QuestDefinition = {
     {
       id: 'pro_run',
       title: 'You’re late — run!',
-      instruction: 'Push the stick all the way to run. Tap Dash for a burst.',
+      instruction: 'The lab is across town in Midtown. Push the stick all the way to run, or tap Walk/Run. Dash gives a burst.',
       district: 'brick_quarter',
-      waypoint: { x: -22, z: 8 },
+      waypoint: { x: -15, z: -26 },
       commsOnStart: {
         speaker: 'Jules',
         role: 'Swift Couriers',
-        text: 'Lab closes soon! Run, and tap Dash for a burst.',
+        text: 'Genesis Labs is the green tower in Midtown, past the park. Lab closes soon. Run!',
         accent: '#f59e0b',
       },
-      objectives: [{ id: 'pro_reach2', label: 'Reach the plaza', targetKind: 'reach', required: 1 }],
+      objectives: [{ id: 'pro_reach2', label: 'Reach the park road', targetKind: 'reach', required: 1 }],
     },
     {
-      id: 'pro_mug',
-      title: 'Mugging!',
-      instruction: 'Two thugs are robbing a commuter. Tap Strike to punch, Dash to dodge.',
-      district: 'midtown',
-      waypoint: { x: -18, z: 0 },
+      id: 'pro_thief',
+      title: 'Stop, thief!',
+      instruction: 'A thief grabbed a woman’s bag. Run after him and get close to catch him. Dash closes the gap. No fighting needed.',
+      district: 'meridian_green',
+      waypoint: { x: -22, z: -29 },
       commsOnStart: {
         speaker: 'Commuter',
         role: 'Bystander',
-        text: 'Help! They took my bag!',
+        text: 'My bag! He went toward Midtown! Somebody stop him!',
         accent: '#ef4444',
       },
-      objectives: [{ id: 'pro_thugs', label: 'Stop the muggers', targetKind: 'brawler', required: 2 }],
-      spawnPlan: { brawlers: 2 },
+      objectives: [{ id: 'pro_catch', label: 'Catch the thief', targetKind: 'brawler', required: 1 }],
+      spawnPlan: { thief: { x: -48, z: -72 } },
     },
     {
       id: 'pro_lab',
       title: 'Genesis Lab',
-      instruction: 'Walk to the lab’s front door and tap Enter.',
+      instruction: 'Follow the marker to the Genesis Labs tower in Midtown and tap Enter at the door.',
       district: 'midtown',
       waypoint: LAB_DOOR,
       commsOnStart: {
         speaker: 'Dr. Aris Thorne',
         role: 'Genesis Lab',
-        text: 'You have my canister? Come in, slowly. It’s unstable.',
+        text: 'Was that you, chasing a thief? Heroic. Now bring my canister in, slowly. It’s unstable.',
         accent: '#10b981',
       },
       objectives: [{ id: 'pro_enter', label: 'Enter the Genesis Lab', targetKind: 'enter_place', targetPlaceId: 'genesis_lab', required: 1 }],

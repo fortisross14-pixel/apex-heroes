@@ -8,7 +8,7 @@ The game looks for every file listed here and uses a placeholder until it exists
 game within a few minutes, so your work shows up on its own. Keep file names and node/material names exactly as written.
 If a file breaks something, just push a fixed version at the same path. Post a short note when a batch is done.
 
-**Status:** Batches 1 (hero), 2 (enemies, bosses) and 3 (people) ✅ received and live in the game. **Next: Batch 5 (city look), then 4, 6, 7.**
+**Status:** Batches 1 (hero), 2 (enemies, bosses) and 3 (people) ✅ received and live in the game. **Next: Batch 1B (hero customisation, small), then Batch 8 (look and lighting) together with Batch 5 (city look), then 4, 6, 7.**
 
 ## Tools you may use
 - **Blender MCP** (github.com/ahujasid/blender-mcp) to build, rig and export.
@@ -62,6 +62,20 @@ Power attachments — static meshes, no animation, fitted to `hero_athletic`. Or
 | hero/att_ember_wings.glb | spine2 | Fire-energy wings |
 | hero/att_shards.glb | spine | Orbiting green crystal shards |
 | hero/att_halo.glb | head | Radiant crown halo |
+
+## Batch 1B — Hero customisation (uniforms, mask, cloak)
+The player now picks a uniform, mask on/off, cloak on/off and three colours. The game builds simple
+stand-ins in code; your files replace them automatically when they exist.
+- In each `hero_<build>.glb`, add two more outfit meshes on the same skeleton, next to `outfit_suit`:
+  - `outfit_armored`: suit plus chest plate, shoulder plates, shin guards.
+  - `outfit_stealth`: dark matte suit, utility belt with pouches, chest strap.
+  The game shows exactly one of `outfit_courier` / `outfit_suit` / `outfit_armored` / `outfit_stealth`.
+- `mask`: a domino eye mask, skinned to `Head` (or parented to it), in the same files. Shown or hidden by the game.
+- `hero/att_cloak.glb`: a cape fitted to `hero_athletic`, parented to `Spine2`. Put the cape mesh under a
+  node named `cloak` whose origin is at the top edge (between the shoulder blades): the game swings that node
+  backwards as the hero runs. Gold shoulder clasps in the `accent` material.
+- Materials: `primary` = suit colour, `secondary` = trim and cloak colour, `accent` = glow (lenses, clasps, core).
+  The player picks these colours, so keep the textures light/neutral and let the material colour tint them.
 
 ## Textures
 - Stylised, flat-shaded, bold colours. PNG, power-of-two, embedded in the `.glb`.
@@ -136,6 +150,46 @@ Optional night version of each, same name ending `_facade_night.png`: black ever
 | rail | Steel sheds, brick depots | Power Plant, hall + 3 chimneys (22 × 26 m, 41 m) | none |
 | midtown | Glass towers | Apex Tower, 3 glass tiers + spire (16 × 16 m, 112 m) | none |
 | velvet | Neon clubs, casino | Velvet Crown Casino with a gold crown on top (24 × 20 m, 32 m) | `crown`; neon on a material named `neon` |
+
+## Batch 8 — Look and lighting (richer light, shadows, textures, sky)
+Goal: a moodier, more detailed city (warm lights against cool shadows, grime, real clouds, haze), still
+smooth on a phone. The game handles shadows, fog, haze and colour grading; you supply maps and light sources.
+Every file below is optional and swaps in automatically when it exists at this path.
+
+**8a. Sky** in `public/textures/sky/` (equirectangular JPG, 2048 × 1024, no sun disc: the game draws the sun):
+| File | Look |
+|---|---|
+| `sky_day.jpg` | Blue sky, big soft cumulus clouds, lighter haze toward the horizon |
+| `sky_sunset.jpg` | Orange/pink clouds lit from below, purple top |
+| `sky_night.jpg` | Deep blue, thin clouds catching city glow, a few stars |
+Plus distant skyline cards `public/textures/sky/skyline_1.png` … `skyline_3.png` (PNG with transparency, 2048 × 512):
+flat silhouettes of far towers with a few lit windows, placed in a ring beyond the city.
+
+**8b. Surface detail maps.** For every facade texture in Batch 5 and every ground texture below, add:
+- `<name>_normal.png`: normal map (OpenGL / +Y), same size, for bricks, mullions, planks, cracks.
+- `<name>_orm.png`: R = ambient occlusion, G = roughness, B = metalness (glTF layout), same size.
+Ground textures in `public/textures/ground/` (512 × 512, tileable, one tile = 4 m × 4 m):
+`road.png` (asphalt, patches, oil stains), `sidewalk.png` (paving slabs, kerb wear), `plaza.png` (stone),
+`park_grass.png`, `boardwalk.png` (planks, nail heads), `railyard.png` (gravel, sleepers), each with `_normal` and `_orm`.
+
+**8c. Grime and wear:** `public/textures/city/base_grime.png` (PNG with transparency, 512 × 128, tileable
+left↔right): dirt, water stains and soot for the bottom 3 m of every building. `public/textures/city/roof.png` (+ `_normal`): tar, vents, gravel.
+
+**8d. Light sources** in `public/models/props/` (Batch 6 rules). The game adds a real light at every node
+whose name starts with `light_` (warm 2700 K unless the node's material is coloured) and makes `accent` glow at night:
+| File | Look | Light node |
+|---|---|---|
+| `street_lamp.glb` | Iron lamp post, glass lantern | `light_bulb` at the lantern |
+| `fire_barrel.glb` | Rusty barrel with flames (flame as a separate node `fire`) | `light_fire` |
+| `neon_sign_a.glb` … `neon_sign_c.glb` | Shop/bar neon signs, 2–3 m wide | `light_neon` |
+| `string_lights.glb` | Festoon bulbs between poles, 10 m | `light_1`, `light_2`, `light_3` |
+| `brazier.glb` | Stone fire bowl for Velvet Row / park | `light_fire` |
+
+**8e. Characters and landmarks:** include `normalTexture` and `occlusionTexture` in the .glb materials (hero 1024 px,
+others 512 px). Glowing parts (visors, power lines, neon) in the `accent` material with an emissive texture.
+
+**Budgets:** colour maps JPG or WebP where there is no transparency; normals PNG. Keep all of Batch 8 under 25 MB.
+Test the look by eye at dusk: warm windows and lamps should pop against blue shadows.
 
 ## Batch 6 — Props (in `props/`)
 Already wired (they replace placeholders as soon as they exist): `tree` (about 4.6 m tall), `lamp` (street lamp, 5 m, light head on a material named `glow`), `hydrant`, `crate`, `barrier`.

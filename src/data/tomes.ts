@@ -1,5 +1,5 @@
 /**
- * Apex Genesis power system data: 4 strains, 24 tomes (9 playable now), branching nodes and hybrids.
+ * Apex Genesis power system data: 4 strains, 24 tomes (12 playable now), branching nodes and hybrids.
  * Every node mutates a compiled Kit that the engine reads. No node is cosmetic-only.
  */
 
@@ -237,7 +237,7 @@ export interface HybridDef {
 
 export const STRAINS: StrainDef[] = [
   { id: 'physical', name: 'Physical', tagline: 'Your body becomes the weapon.', color: '#f59e0b', icon: '✊' },
-  { id: 'elemental', name: 'Elemental', tagline: 'Fire, ice and water obey you.', color: '#f97316', icon: '🔥' },
+  { id: 'elemental', name: 'Elemental', tagline: 'Fire, ice, water, lightning, earth and air.', color: '#f97316', icon: '🔥' },
   { id: 'magic', name: 'Magic', tagline: 'Bend raw energy and space.', color: '#a855f7', icon: '✦' },
   { id: 'mind', name: 'Mind', tagline: 'Move things. Move people.', color: '#ec4899', icon: '◉' },
 ];
@@ -561,6 +561,156 @@ const WATER: TomeDef = {
   ],
 };
 
+const LIGHT_C = '#facc15';
+const li = (p: Parameters<typeof mk>[2]) => mk('lightning', LIGHT_C, p);
+
+const LIGHTNING: TomeDef = {
+  id: 'lightning',
+  strain: 'elemental',
+  name: 'Lightning',
+  roles: ['Offense', 'Control', 'Mobility'],
+  blurb: 'Fast bolts that jump between foes, stuns and spark dashes.',
+  color: LIGHT_C,
+  icon: '⚡',
+  available: true,
+  foundation: n('light_f', 'Spark Bolt', 'active', 'Very fast bolt: 26 dmg, passes through 1 foe, tiny stun.', add(li({ id: 'spark_bolt', name: 'Spark Bolt', short: 'Spark', kind: 'bolt', cost: 9, cd: 0.35, dmg: 26, speed: 80, pierce: 1, status: { stun: 0.2 } }))),
+  branches: [
+    {
+      id: 'light_a',
+      name: 'Chain',
+      role: 'Offense',
+      nodes: [
+        n('light_a2', 'Arc Lightning', 'upgrade', 'Spark Bolt homes in and jumps through up to 3 foes.', up('spark_bolt', (a) => { a.pierce = 3; a.homing = true; })),
+        n('light_a3', 'Thunderclap', 'active', 'Clap: 60 dmg within 7m, stuns 1.2s, cancels attacks.', add(li({ id: 'thunderclap', name: 'Thunderclap', short: 'Clap', kind: 'nova', cost: 22, cd: 7, dmg: 60, radius: 7, knock: 1.2, status: { stun: 1.2, interrupt: true } }))),
+        n('light_a4', 'Ball Lightning', 'active', '3 slow homing orbs, 50 dmg each with a small blast.', add(li({ id: 'ball_lightning', name: 'Ball Lightning', short: 'Balls', kind: 'bolt', cost: 26, cd: 8, dmg: 50, count: 3, spread: 0.4, homing: true, splash: 3, speed: 22, status: { stun: 0.4 } }))),
+        n('light_a5', 'Thunderstorm', 'active', 'Apex: storm at your aim for 8s, 26 dmg/s and constant stuns.', add(li({ id: 'thunderstorm', name: 'Thunderstorm', short: 'Storm', kind: 'zone', cost: 48, cd: 26, radius: 10, range: 18, duration: 8, zone: { type: 'damage', tickDmg: 26, status: { stun: 0.3 } } }))),
+      ],
+    },
+    {
+      id: 'light_b',
+      name: 'Overload',
+      role: 'Control',
+      nodes: [
+        n('light_b2', 'Static Fists', 'passive', 'Punches +10% and jolt foes (short stun).', pas((p) => { p.meleeMul += 0.1; p.meleeStatus.stun = (p.meleeStatus.stun ?? 0) + 0.15; })),
+        n('light_b3', 'Taser Lock', 'active', 'Lock one foe in place for 3s (bosses: brief stagger).', add(li({ id: 'taser', name: 'Taser Lock', short: 'Taser', kind: 'command', cost: 16, cd: 8, range: 20, status: { stun: 3, interrupt: true } }))),
+        n('light_b4', 'Overcharge', 'passive', '+20 max energy, energy refills 30% faster.', pas((p) => { p.energyBonus += 20; p.energyRegenMul *= 1.3; })),
+        n('light_b5', 'Living Current', 'active', '10s: damage +35%, punches shock, 5m crackling aura. 40s cooldown.', add(li({ id: 'living_current', name: 'Living Current', short: 'Current', kind: 'buff', cost: 38, cd: 40, duration: 10, buff: { dmgMul: 1.35, meleeShock: true, auraDps: 16, auraRadius: 5 } }))),
+      ],
+    },
+    {
+      id: 'light_c',
+      name: 'Spark',
+      role: 'Mobility',
+      nodes: [
+        n('light_c2', 'Spark Step', 'passive', 'Dash recharges 40% faster, jumps 10% higher.', pas((p) => { p.dashCdMul *= 0.6; p.jumpMul *= 1.1; })),
+        n('light_c3', 'Bolt Dash', 'active', 'Become lightning: jump 12m ahead and shock everyone where you land.', (k) => { k.passives.blinkShock = true; add(li({ id: 'bolt_dash', name: 'Bolt Dash', short: 'Bolt', kind: 'blink', cost: 14, cd: 4, range: 12 }))(k); }),
+        n('light_c4', 'Grounded', 'passive', 'Take 10% less damage, +25 max HP.', pas((p) => { p.dr += 0.1; p.hpBonus += 25; })),
+        n('light_c5', 'Ride the Lightning', 'active', 'Apex: tear 18m forward, can\'t be hurt, 90 dmg and stun to all in your path.', add(li({ id: 'ride_lightning', name: 'Ride the Lightning', short: 'Ride', kind: 'charge', cost: 30, cd: 10, dmg: 90, range: 18, knock: 1.5, heavy: true, status: { stun: 1 } }))),
+      ],
+    },
+  ],
+};
+
+const EARTH_C = '#b45309';
+const ea = (p: Parameters<typeof mk>[2]) => mk('earth', EARTH_C, p);
+
+const EARTH: TomeDef = {
+  id: 'earth',
+  strain: 'elemental',
+  name: 'Earth',
+  roles: ['Defense', 'Control', 'Offense'],
+  blurb: 'Stone skin, rock throws, walls and quakes.',
+  color: EARTH_C,
+  icon: '⛰',
+  available: true,
+  foundation: n('earth_f', 'Rock Shot', 'active', 'Hurl a rock: 38 dmg, small blast, pushes foes.', add(ea({ id: 'rock_shot', name: 'Rock Shot', short: 'Rock', kind: 'bolt', cost: 11, cd: 0.6, dmg: 38, speed: 34, splash: 2, knock: 1.6, heavy: true }))),
+  branches: [
+    {
+      id: 'earth_a',
+      name: 'Bulwark',
+      role: 'Defense',
+      nodes: [
+        n('earth_a2', 'Stone Skin', 'active', 'Rock shell absorbs 70 damage for 10s.', add(ea({ id: 'stone_skin', name: 'Stone Skin', short: 'Skin', kind: 'shield', cost: 18, cd: 12, shield: 70, duration: 10 }))),
+        n('earth_a3', 'Bedrock', 'passive', 'Take 10% less damage, +30 max HP.', pas((p) => { p.dr += 0.1; p.hpBonus += 30; })),
+        n('earth_a4', 'Stone Wall', 'active', 'Raise a wall in front of you for 10s: blocks shots and foes.', add(ea({ id: 'stone_wall', name: 'Stone Wall', short: 'Wall', kind: 'zone', cost: 18, cd: 12, radius: 3.6, range: 4, duration: 10, zone: { type: 'wall', tickDmg: 0, status: {} } }))),
+        n('earth_a5', 'Living Mountain', 'active', 'Apex: 15s, take 60% less damage, punches x1.6, move 20% slower.', add(ea({ id: 'living_mountain', name: 'Living Mountain', short: 'Mount.', kind: 'buff', cost: 38, cd: 42, duration: 15, buff: { dr: 0.6, meleeMul: 1.6, speedMul: 0.8 } }))),
+      ],
+    },
+    {
+      id: 'earth_b',
+      name: 'Quake',
+      role: 'Control',
+      nodes: [
+        n('earth_b2', 'Tremor', 'active', 'Stamp: 40 dmg within 8m, foes stumble (0.8s stun).', add(ea({ id: 'tremor', name: 'Tremor', short: 'Tremor', kind: 'nova', cost: 18, cd: 6, dmg: 40, radius: 8, knock: 0.8, heavy: true, status: { stun: 0.8 } }))),
+        n('earth_b3', 'Sinkhole', 'active', 'Pit at your aim for 12s: the first foes to step in are stuck 2s.', add(ea({ id: 'sinkhole', name: 'Sinkhole', short: 'Pit', kind: 'zone', cost: 16, cd: 9, radius: 4, range: 18, duration: 12, zone: { type: 'trap', tickDmg: 25, status: { stun: 2 } } }))),
+        n('earth_b4', 'Aftershock', 'upgrade', 'Tremor hits for 80 and throws foes into the air.', up('tremor', (a) => { a.dmg += 40; a.status.lift = 1; })),
+        n('earth_b5', 'Earthquake', 'active', 'Apex: the ground shakes around you for 8s, 20 dmg/s and stumbles.', add(ea({ id: 'earthquake', name: 'Earthquake', short: 'Quake', kind: 'zone', cost: 46, cd: 28, radius: 13, range: 0, duration: 8, zone: { type: 'damage', tickDmg: 20, status: { stun: 0.4 }, follow: true } }))),
+      ],
+    },
+    {
+      id: 'earth_c',
+      name: 'Boulder',
+      role: 'Offense',
+      nodes: [
+        n('earth_c2', 'Heavy Hands', 'passive', 'Punches +20%, thrown objects +30%.', pas((p) => { p.meleeMul += 0.2; p.propMul += 0.3; })),
+        n('earth_c3', 'Boulder', 'active', 'Roll a boulder: 110 dmg, 4m blast, big knockback.', add(ea({ id: 'boulder', name: 'Boulder', short: 'Bould.', kind: 'bolt', cost: 22, cd: 6, dmg: 110, speed: 24, splash: 4, knock: 3, heavy: true }))),
+        n('earth_c4', 'Stone Spikes', 'active', 'Spikes burst from the ground in a 10m cone: 80 dmg, launch foes.', add(ea({ id: 'stone_spikes', name: 'Stone Spikes', short: 'Spikes', kind: 'nova', cone: true, cost: 24, cd: 7, dmg: 80, radius: 10, heavy: true, status: { lift: 1.2 } }))),
+        n('earth_c5', 'Meteor Rain', 'active', 'Apex: 6 homing rocks rain down, 70 dmg each with a blast.', add(ea({ id: 'meteor_rain', name: 'Meteor Rain', short: 'Meteor', kind: 'bolt', cost: 45, cd: 16, dmg: 70, count: 6, spread: 0.5, homing: true, splash: 4, speed: 26, heavy: true }))),
+      ],
+    },
+  ],
+};
+
+const AIR_C = '#7dd3fc';
+const ai = (p: Parameters<typeof mk>[2]) => mk('storms', AIR_C, p);
+
+const AIR: TomeDef = {
+  id: 'storms',
+  strain: 'elemental',
+  name: 'Air',
+  roles: ['Mobility', 'Control', 'Offense'],
+  blurb: 'Gusts, high jumps, whirlwinds and cutting wind.',
+  color: AIR_C,
+  icon: '🌪',
+  available: true,
+  foundation: n('air_f', 'Gust', 'active', 'Blast of wind: 18 dmg, huge push, cancels attacks.', add(ai({ id: 'gust', name: 'Gust', short: 'Gust', kind: 'bolt', cost: 8, cd: 0.45, dmg: 18, speed: 60, knock: 3.5, status: { interrupt: true } }))),
+  branches: [
+    {
+      id: 'air_a',
+      name: 'Tailwind',
+      role: 'Mobility',
+      nodes: [
+        n('air_a2', 'Light Step', 'passive', 'Jump 25% higher, and jump again in mid-air.', pas((p) => { p.jumpMul *= 1.25; p.doubleJump = true; })),
+        n('air_a3', 'Air Dash', 'passive', 'Dash in mid-air, dash recharges 25% faster.', pas((p) => { p.airDash = true; p.dashCdMul *= 0.75; })),
+        n('air_a4', 'Glide', 'passive', 'Hold Jump in the air to float down slowly.', pas((p) => { p.hover = true; })),
+        n('air_a5', 'Cyclone Form', 'active', 'Apex: 10s, move 50% faster, shots bounce off, foes are blown away.', add(ai({ id: 'cyclone', name: 'Cyclone Form', short: 'Cyclone', kind: 'buff', cost: 36, cd: 40, duration: 10, buff: { speedMul: 1.5, dr: 0.3, projShield: true, pushField: 6 } }))),
+      ],
+    },
+    {
+      id: 'air_b',
+      name: 'Tempest',
+      role: 'Control',
+      nodes: [
+        n('air_b2', 'Lift Off', 'active', 'Whirl of wind lifts every foe within 6m into the air for 2s.', add(ai({ id: 'lift_off', name: 'Lift Off', short: 'Lift', kind: 'nova', cost: 18, cd: 7, dmg: 15, radius: 6, status: { lift: 2 } }))),
+        n('air_b3', 'Vortex', 'active', 'Vortex at your aim for 6s pulls foes into its centre.', add(ai({ id: 'vortex', name: 'Vortex', short: 'Vortex', kind: 'zone', cost: 20, cd: 10, radius: 6, range: 18, duration: 6, zone: { type: 'pull', tickDmg: 6, status: { pull: 8 } } }))),
+        n('air_b4', 'Tornado', 'active', 'Tornado at your aim for 8s: 18 dmg/s, keeps foes in the air.', add(ai({ id: 'tornado', name: 'Tornado', short: 'Torn.', kind: 'zone', cost: 26, cd: 14, radius: 5, range: 16, duration: 8, zone: { type: 'damage', tickDmg: 18, status: { lift: 0.6 } } }))),
+        n('air_b5', 'Hurricane', 'active', 'Apex: 70 dmg within 16m and blows everyone far away.', add(ai({ id: 'hurricane', name: 'Hurricane', short: 'Hurric.', kind: 'nova', cost: 44, cd: 18, dmg: 70, radius: 16, knock: 5, status: { interrupt: true } }))),
+      ],
+    },
+    {
+      id: 'air_c',
+      name: 'Air Blades',
+      role: 'Offense',
+      nodes: [
+        n('air_c2', 'Razor Wind', 'upgrade', 'Gust hits for 34 and cuts through 2 foes.', up('gust', (a) => { a.dmg += 16; a.pierce = 2; })),
+        n('air_c3', 'Wind Blades', 'active', 'Three fast blades in a fan: 34 dmg each.', add(ai({ id: 'wind_blades', name: 'Wind Blades', short: 'Blades', kind: 'bolt', cost: 16, cd: 3, dmg: 34, count: 3, spread: 0.3, speed: 70, pierce: 1 }))),
+        n('air_c4', 'Vacuum Fists', 'passive', 'Punches reach 1.2m farther and weaken foes (-30% damage).', pas((p) => { p.meleeRange += 1.2; p.meleeStatus.weaken = 3; })),
+        n('air_c5', 'Sky Splitter', 'active', 'Apex: one huge blade, 200 dmg, cuts through everything in a line.', add(ai({ id: 'sky_splitter', name: 'Sky Splitter', short: 'Split', kind: 'bolt', cost: 40, cd: 14, dmg: 200, speed: 90, pierce: 8, heavy: true }))),
+      ],
+    },
+  ],
+};
+
 // ---------------------------------------------------------------------------
 // MAGIC
 // ---------------------------------------------------------------------------
@@ -794,9 +944,9 @@ export const TOMES: TomeDef[] = [
   FIRE,
   FROST,
   WATER,
-  soon('lightning', 'elemental', 'Lightning', ['Offense', 'Mobility'], 'Chain lightning and spark dashes.', '#fde047', '⚡'),
-  soon('earth', 'elemental', 'Earth', ['Defense', 'Control'], 'Stone armor, walls and quakes.', '#a16207', '⛰'),
-  soon('storms', 'elemental', 'Storms', ['Control', 'Mobility'], 'Wind, gusts and tornadoes.', '#94a3b8', '🌪'),
+  LIGHTNING,
+  EARTH,
+  AIR,
   ENERGY,
   SPACE,
   soon('gravity', 'magic', 'Gravity', ['Control', 'Defense'], 'Wells, crushing force, floating.', '#6366f1', '◎'),

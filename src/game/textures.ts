@@ -143,7 +143,7 @@ export function createCityTextures(maxAnisotropy = 4): CityTextures {
     wCtx.fillRect(joint + 4, y + 4, 2, 2);
     wCtx.fillRect(joint + 4, y + 10, 2, 2);
   }
-  const harborWoodMap = finalizeTexture(woodCanvas, maxAnisotropy, 6, 3, true);
+  const harborWoodMap = finalizeTexture(woodCanvas, maxAnisotropy, 38, 6, true);
 
   // 4. Industrial Rail Yard Corrugated Steel + Hazard Trim
   const indCanvas = document.createElement('canvas');

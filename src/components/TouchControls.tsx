@@ -2,6 +2,8 @@ import React, { useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  Crosshair,
+  Footprints,
   Feather,
   Flame,
   HeartPulse,
@@ -21,6 +23,8 @@ interface TouchControlsProps {
   onAttackHoldChange: (held: boolean) => void;
   onTriggerAbility: (slot: 'melee' | 'flare' | 'slam' | 'teleport' | 'mending' | 'dash') => void;
   onToggleFlight: () => void;
+  onToggleWalk: () => void;
+  onToggleLock: () => void;
 }
 
 const MAX_STICK_RADIUS = 44;
@@ -34,6 +38,8 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
   onAttackHoldChange,
   onTriggerAbility,
   onToggleFlight,
+  onToggleWalk,
+  onToggleLock,
 }) => {
   const stickRef = useRef<HTMLDivElement | null>(null);
   const activePointerId = useRef<number | null>(null);
@@ -168,6 +174,45 @@ export const TouchControls: React.FC<TouchControlsProps> = ({
             <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300/70">Move</span>
           </div>
         )}
+      </div>
+
+      {/* Walk/Run and Lock-on toggles, above the stick */}
+      <div
+        className="pointer-events-auto absolute bottom-[150px] left-3 flex flex-col gap-1.5 [@media(max-height:480px)]:bottom-3 [@media(max-height:480px)]:left-[148px]"
+        style={{ marginLeft: 'env(safe-area-inset-left, 0px)' }}
+      >
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            onToggleWalk();
+          }}
+          className={`touch-control flex h-9 items-center gap-1 rounded-full border px-2.5 text-[11px] font-bold shadow-lg ${
+            hud.walkMode ? 'border-emerald-300 bg-emerald-500/30 text-white' : 'border-white/25 bg-[#0b1324]/88 text-slate-200'
+          }`}
+        >
+          <Footprints className="h-3.5 w-3.5" />
+          {hud.walkMode ? 'Walk' : 'Run'}
+        </button>
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            onToggleLock();
+          }}
+          className={`touch-control flex h-9 max-w-[150px] items-center gap-1 rounded-full border px-2.5 text-[11px] font-bold shadow-lg ${
+            hud.lockTarget
+              ? 'border-rose-300 bg-rose-500/35 text-white'
+              : hud.lockEnabled
+                ? 'border-white/25 bg-[#0b1324]/88 text-slate-200'
+                : 'border-white/15 bg-[#0b1324]/70 text-slate-500'
+          }`}
+        >
+          <Crosshair className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{hud.lockTarget ? hud.lockTarget : hud.lockEnabled ? 'Lock: auto' : 'Lock: off'}</span>
+        </button>
       </div>
 
       {/* ================= RIGHT THUMB: ACTION-RPG COMBAT ARC ================= */}

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
 import { HeroBuild, HeroProfile } from '../types/game';
 import { STRAINS, StrainId, TomeId, tomesOfStrain } from '../data/tomes';
+import { HeroLookEditor } from './HeroLookEditor';
 
 export interface OriginChoice {
   profile: HeroProfile;
@@ -24,7 +25,6 @@ const BUILDS: { id: HeroBuild; label: string }[] = [
 ];
 const SKIN_TONES = ['#f3cfb6', '#e6b89c', '#c68b65', '#8d5524', '#5c3818'];
 const HAIR_COLORS = ['#1e293b', '#451a03', '#b45309', '#e2e8f0', '#991b1b'];
-const ACCENT_COLORS = ['#38bdf8', '#f59e0b', '#ef4444', '#10b981', '#a855f7'];
 
 const STEPS = ['Your strain', 'Your first tome', 'Who are you?'];
 
@@ -53,7 +53,7 @@ export const OriginModal: React.FC<OriginModalProps> = ({ initialProfile, onPrev
     onConfirm({ profile: { ...profile, name }, strain: strainId, tome: power });
   };
 
-  const swatches = (values: string[], current: string, key: 'skinTone' | 'hairColor' | 'starterAccent') => (
+  const swatches = (values: string[], current: string, key: 'skinTone' | 'hairColor') => (
     <div className="flex gap-2">
       {values.map((c) => (
         <button
@@ -163,8 +163,12 @@ export const OriginModal: React.FC<OriginModalProps> = ({ initialProfile, onPrev
               {swatches(SKIN_TONES, profile.skinTone, 'skinTone')}
               <div className="text-xs font-semibold text-slate-400">Hair</div>
               {swatches(HAIR_COLORS, profile.hairColor, 'hairColor')}
-              <div className="text-xs font-semibold text-slate-400">Energy colour</div>
-              {swatches(ACCENT_COLORS, profile.starterAccent, 'starterAccent')}
+              <HeroLookEditor
+                profile={profile}
+                onChange={(p) => push(p, strainId, power)}
+                suitDefault="#334155"
+                trimDefault="#1e293b"
+              />
             </>
           )}
         </div>

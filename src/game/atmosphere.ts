@@ -123,6 +123,8 @@ export class Atmosphere {
   private steamTimer = 0;
   private fog: THREE.FogExp2;
   public night = 0;
+  /** direction from the ground to the sun (or moon) */
+  public sunDir = new THREE.Vector3(0.5, 0.8, 0.4).normalize();
   private cloudMats: THREE.MeshStandardMaterial[] = [];
 
   public setClouds(groups: THREE.Object3D[]) {
@@ -266,6 +268,7 @@ export class Atmosphere {
     const elev = Math.sin(ang);
     const dir = new THREE.Vector3(Math.cos(ang) * 0.8, Math.max(0.25, Math.abs(elev)), 0.45).normalize();
     this.skyMat.uniforms.sunDir.value.set(Math.cos(ang) * 0.8, elev, 0.45).normalize();
+    this.sunDir.copy(dir);
     this.lights.sun.position.copy(this.lights.sun.target.position).addScaledVector(dir, 120);
     lerpColor(this.lights.sun.color, a.sun, b.sun, k);
     lerpColor(this.lights.hemi.color, a.hemiSky, b.hemiSky, k);

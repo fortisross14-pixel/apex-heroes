@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { soundEngine } from './audio/soundEngine';
 import { CosmeticShopModal } from './components/CosmeticShopModal';
+import { WardrobeModal } from './components/WardrobeModal';
+import { COSMETIC_CATALOG } from './data/cosmetics';
 import { GameHUD, StoryLeadInfo } from './components/GameHUD';
 import { OriginChoice, OriginModal } from './components/OriginModal';
 import { MissionsModal } from './components/MissionsModal';
@@ -160,12 +162,15 @@ const INITIAL_HUD: HudSnapshot = {
   servicePrompt: null,
   wellFedLeft: 0,
   clock: '8:00 AM',
+  walkMode: false,
+  lockEnabled: true,
+  lockTarget: null,
   items: [],
   goalDistance: null,
 };
 
 
-type ActiveModal = 'none' | 'skills' | 'shop' | 'missions' | 'npc' | 'phone' | 'npc_actions' | 'cases' | 'loss';
+type ActiveModal = 'none' | 'skills' | 'shop' | 'wardrobe' | 'missions' | 'npc' | 'phone' | 'npc_actions' | 'cases' | 'loss';
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -195,6 +200,8 @@ export default function App() {
   const [events, setEvents] = useState<FloatingEventNotice[]>([]);
   const [commsMessage, setCommsMessage] = useState<CommsMessage | null>(null);
   const [districtBanner, setDistrictBanner] = useState<DistrictInfo | null>(null);
+  const [objective, setObjective] = useState<{ quest: string; step: string; title: string; text: string } | null>(null);
+  const objectiveTimer = useRef<number | null>(null);
   const [muted, setMuted] = useState(false);
 
   const eventIdRef = useRef(1);
@@ -350,6 +357,11 @@ export default function App() {
       },
       onComms: (msg) => pushComms(msg),
       onEvent: (text, tone) => pushEvent(text, tone),
+      onObjective: (o) => {
+        setObjective(o);
+        if (objectiveTimer.current) window.clearTimeout(objectiveTimer.current);
+        objectiveTimer.current = window.setTimeout(() => setObjective(null), 4200);
+      },
       onToggleModal: (modal) => {
         setActiveModal((cur) => (cur === modal ? 'none' : modal));
         if (modal === 'phone') engineRef.current?.notifyPhoneOpened();
@@ -526,6 +538,9 @@ export default function App() {
         pushEvent('You slept. Health and energy full.', 'cash');
         break;
       case 'wardrobe':
+        engine.showcase = true;
+        setActiveModal('wardrobe');
+        break;
       case 'shop':
         setActiveModal('shop');
         break;
@@ -662,10 +677,20 @@ export default function App() {
           ...prev.equippedCosmetics,
           [item.slot]: item.id,
         },
+        // a newly equipped suit brings its own colours
+        heroProfile: item.slot === 'suit' ? { ...prev.heroProfile, suitColor: undefined, trimColor: undefined } : prev.heroProfile,
       };
       soundEngine.playPickup();
       engineRef.current?.syncProgression(next, true);
       pushEvent(owned ? `Equipped ${item.name}` : `Purchased & Equipped ${item.name}`, 'cash');
+      return next;
+    });
+  };
+
+  const handleLookChange = (heroProfile: HeroProfile) => {
+    setProgression((prev) => {
+      const next = { ...prev, heroProfile };
+      engineRef.current?.syncProgression(next, true);
       return next;
     });
   };
@@ -756,7 +781,7 @@ export default function App() {
       )}
 
       {/* Active Gameplay HUD */}
-      {screen === 'playing' && (
+      {screen === 'playing' && activeModal !== 'wardrobe' && (
         <GameHUD
           hud={hud}
           progression={progression}
@@ -764,6 +789,7 @@ export default function App() {
           events={events}
           commsMessage={commsMessage}
           districtBanner={districtBanner}
+          objective={objective}
           muted={muted}
           touchMode={touchMode}
           onToggleMute={handleToggleMute}
@@ -800,6 +826,8 @@ export default function App() {
           onAttackHoldChange={(held) => engineRef.current?.setVirtualAttackHold(held)}
           onTriggerAbility={(slot) => engineRef.current?.triggerAbilityFromHud(slot)}
           onToggleFlight={() => engineRef.current?.toggleFlightFromHud()}
+          onToggleWalk={() => engineRef.current?.toggleWalk()}
+          onToggleLock={() => engineRef.current?.toggleLock()}
         />
       )}
 
@@ -829,6 +857,19 @@ export default function App() {
       )}
 
       {/* Progressive Story Journal Modal */}
+      {screen === 'playing' && activeModal === 'wardrobe' && (
+        <WardrobeModal
+          profile={progression.heroProfile}
+          suitDefault={(COSMETIC_CATALOG.find((c) => c.id === progression.equippedCosmetics.suit) ?? COSMETIC_CATALOG[0]).primaryColor}
+          trimDefault={(COSMETIC_CATALOG.find((c) => c.id === progression.equippedCosmetics.suit) ?? COSMETIC_CATALOG[0]).secondaryColor}
+          onChange={handleLookChange}
+          onClose={() => {
+            if (engineRef.current) engineRef.current.showcase = false;
+            setActiveModal('none');
+          }}
+        />
+      )}
+
       {screen === 'playing' && activeModal === 'missions' && (
         <MissionsModal
           progression={progression}

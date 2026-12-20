@@ -5,7 +5,9 @@
 import * as THREE from 'three';
 import { GLTF, GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { HeroBuild } from '../types/game';
+import { HeroBuild, HeroUniform } from '../types/game';
+import { buildHeroGear } from './heroGear';
+import { hasAsset } from './assetSlots';
 
 const BASE = `${import.meta.env.BASE_URL}models/hero/`;
 /** The procedural hero is ~2.1m; Astra's is 1.82m. Keep gameplay sizes the same. */
@@ -54,6 +56,7 @@ function load(file: string): Promise<GLTF | null> {
 /** Start loading everything the hero can need. Resolves when the body files are in. */
 export function preloadHeroModels(build: HeroBuild): Promise<boolean> {
   for (const id of Object.keys(ATTACHMENTS)) void load(`att_${id}.glb`);
+  if (hasAsset('models/hero/att_cloak.glb')) void load('att_cloak.glb');
   return load(`hero_${build}.glb`).then((g) => !!g);
 }
 
@@ -71,6 +74,9 @@ export interface HeroLook {
   /** Before the Genesis accident the hero wears street clothes and has no glow */
   powered: boolean;
   attachments: AttachmentId[];
+  uniform: HeroUniform;
+  mask: boolean;
+  cloak: boolean;
 }
 
 export type HeroAnim =
@@ -87,6 +93,9 @@ export class HeroModel {
   private current: THREE.AnimationAction | null = null;
   private currentName = '';
   private oneShotLeft = 0;
+  private cloakPivot: THREE.Object3D | null = null;
+  private sway = 0;
+  private swayT = 0;
 
   constructor(look: HeroLook) {
     const g = ready.get(`hero_${look.build}.glb`)!;
@@ -112,10 +121,19 @@ export class HeroModel {
       return mats.get(src.name)!;
     };
 
+    // Astra's own uniform / mask meshes, if the model has them, replace the built-in ones
+    let hasOutfit = false;
+    let hasMask = false;
+    body.traverse((o) => {
+      if (o.name.startsWith(`outfit_${look.uniform}`)) hasOutfit = true;
+      if (/^mask/.test(o.name)) hasMask = true;
+    });
     body.traverse((o) => {
       // outfits with several materials load as a group of meshes (outfit_courier, outfit_courier_1, …)
       if (o.name.startsWith('outfit_courier')) o.visible = !look.powered;
-      if (o.name.startsWith('outfit_suit')) o.visible = look.powered;
+      if (o.name.startsWith('outfit_suit')) o.visible = look.powered && !(look.uniform !== 'classic' && hasOutfit);
+      if (o.name.startsWith(`outfit_${look.uniform}`) && look.uniform !== 'classic') o.visible = look.powered;
+      if (/^mask/.test(o.name)) o.visible = look.mask;
       const mesh = o as THREE.Mesh;
       if (!mesh.isMesh) return;
       mesh.castShadow = true;
@@ -149,6 +167,37 @@ export class HeroModel {
         piece.scale.divide(s).multiplyScalar(HERO_MODEL_SCALE);
         bone.add(piece);
       });
+    }
+
+    // Uniform pieces, mask and cloak (only once the suit is on)
+    if (look.powered) {
+      const cloakFile = hasAsset('models/hero/att_cloak.glb') ? ready.get('att_cloak.glb') : null;
+      const gear = buildHeroGear(body, bones, {
+        uniform: hasOutfit ? 'classic' : look.uniform,
+        mask: look.mask && !hasMask,
+        cloak: look.cloak && !cloakFile,
+        primary: look.primary,
+        secondary: look.secondary,
+        accent: look.accent,
+        powered: look.powered,
+      });
+      this.cloakPivot = gear.cloakPivot;
+      if (cloakFile && look.cloak) {
+        const spine = bones.get('Spine2');
+        if (spine) {
+          const piece = cloakFile.scene.clone(true);
+          piece.traverse((o) => {
+            const m = o as THREE.Mesh;
+            if (m.isMesh) m.material = Array.isArray(m.material) ? m.material.map(tint) : tint(m.material);
+          });
+          spine.updateWorldMatrix(true, false);
+          const s = new THREE.Vector3();
+          spine.getWorldScale(s);
+          piece.scale.divide(s).multiplyScalar(HERO_MODEL_SCALE);
+          spine.add(piece);
+          this.cloakPivot = piece.getObjectByName('cloak') ?? null;
+        }
+      }
     }
 
     this.mixer = new THREE.AnimationMixer(body);
@@ -189,8 +238,18 @@ export class HeroModel {
     return this.currentName;
   }
 
+  /** Ground speed in m/s, so the cloak can swing out behind you */
+  setMotion(speed: number) {
+    const target = 0.08 + Math.min(1, speed / 11) * 0.85;
+    this.sway += (target - this.sway) * 0.08;
+  }
+
   update(dt: number) {
     this.oneShotLeft -= dt;
+    if (this.cloakPivot) {
+      this.swayT += dt * (2 + this.sway * 6);
+      this.cloakPivot.rotation.x = this.sway + Math.sin(this.swayT) * 0.04 * (0.3 + this.sway);
+    }
     this.mixer.update(dt);
   }
 
