@@ -50,6 +50,8 @@ export interface TrafficCar {
   direction: 1 | -1;
   speed: number;
   limit: number;
+  /** knocked over by a blast; physics owns it until it respawns */
+  wrecked?: boolean;
 }
 
 export interface NpcEntity {

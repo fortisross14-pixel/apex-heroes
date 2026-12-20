@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { soundEngine } from '../audio/soundEngine';
+import { soundEngine, type FxName } from '../audio/soundEngine';
 import { DISTRICTS, getDistrictAt } from '../data/districts';
 import { getContextualQuestForNpc, getNextMainChapter } from '../data/missions';
 import {
@@ -25,6 +25,7 @@ import { buildHeroRig, HeroRig } from './heroBuilder';
 import { ActiveSpec, Kit, StatusApply } from '../data/tomes';
 import { compileKit, defaultPassives, heroAttachments, visualRanks } from './powerSystem';
 import { AttachmentId, HeroAnim, HeroModel, isHeroModelReady, preloadHeroModels } from './heroModel';
+import type { Physics } from './physics';
 import { COSMETIC_CATALOG } from '../data/cosmetics';
 import { createCityTextures } from './textures';
 
@@ -273,6 +274,7 @@ export class GameEngine {
   private rafId: number | null = null;
   private softwareTimeoutId: number | null = null;
   private disposed = false;
+  private physics: Physics | null = null;
   private lastTime = 0;
   private elapsedTime = 0;
   private hudEmitAccum = 0;
@@ -367,6 +369,12 @@ export class GameEngine {
     this.city = buildCityWorld(textures);
     this.scene.add(this.city.group);
     this.city.updateNpcMarkers(this.progression, null);
+    // physics engine (WASM) loads in the background; until then debris uses the simple fallback
+    void import('./physics')
+      .then(async (m) => {
+        if ((await m.initPhysics()) && !this.disposed) this.physics = new m.Physics(this.city.colliders);
+      })
+      .catch(() => {});
 
     // Build vertical quest waypoint beacon
     this.waypointMesh = new THREE.Group();
@@ -685,6 +693,8 @@ export class GameEngine {
 
   public dispose() {
     this.disposed = true;
+    this.physics?.dispose();
+    this.physics = null;
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
     if (this.softwareTimeoutId !== null) clearTimeout(this.softwareTimeoutId);
     window.removeEventListener('keydown', this.onKeyDownBound);
@@ -1214,6 +1224,11 @@ export class GameEngine {
     // Invalid casts (no target, blocked destination) cost nothing
     if (!this.executeActive(a)) return;
     const animFor: Record<string, HeroAnim> = { bolt: 'cast_flare', nova: a.heavy ? 'slam' : 'cast_flare', blink: 'teleport', gate: 'teleport', heal: 'cast_heal', shield: 'cast_heal', buff: 'cast_heal', throw: 'throw', command: 'cast_flare', zone: 'cast_heal', dive: 'jump', charge: 'sprint' };
+    const fxByTome: Partial<Record<string, FxName>> = {
+      fire: 'fire', frost: 'frost', water: 'water', energy: 'magic', space: 'magic', telekinesis: 'mind', domination: 'mind',
+    };
+    const fx = fxByTome[a.tome];
+    if (fx) soundEngine.playFx(fx, 0.8);
     if (a.cone && a.tome === 'might') this.castAnim = 'punch_3';
     else this.castAnim = animFor[a.kind] ?? null;
     this.energy -= cost;
@@ -1332,6 +1347,12 @@ export class GameEngine {
     } else {
       this.spawnShockwave(cx, this.playerPos.y + 0.2, cz, a.radius, color);
       if (a.radius > 10) this.spawnShockwave(cx, this.playerPos.y + 0.4, cz, a.radius * 0.6, 0xffffff);
+    }
+    if (a.cone) {
+      const d = a.radius * 0.5;
+      this.physicsImpact(cx + aim.x * d, this.playerPos.y, cz + aim.z * d, a.radius * 0.6, a.heavy ? 14 : 8);
+    } else {
+      this.physicsImpact(cx, this.playerPos.y, cz, a.radius, a.heavy || a.radius > 9 ? 16 : 8);
     }
     if (a.heavy || a.radius > 9) {
       soundEngine.playShatter(a.radius > 10 ? 1.4 : 1.1);
@@ -2251,6 +2272,7 @@ export class GameEngine {
     }
 
     soundEngine.playPunch(isFinisher);
+    if (isFinisher) this.physicsImpact(this.playerPos.x + fwdX * 2, this.playerPos.y, this.playerPos.z + fwdZ * 2, 2.6, 6 + p.meleeMul * 4);
 
     const reach = 1.9 + p.meleeRange * 0.6;
     const strikeCenterX = this.playerPos.x + fwdX * reach;
@@ -2361,6 +2383,7 @@ export class GameEngine {
     if (this.dashTimer <= 0) return;
     const p = this.kit.passives;
     const cs = this.chargeState;
+    if (cs) this.physicsImpact(this.playerPos.x + this.dashDir.x, this.playerPos.y, this.playerPos.z + this.dashDir.z, 2.2, 14);
     if (!cs && !p.flameDash && !p.flowStep) return;
     for (const e of this.enemies) {
       if (!this.canHitEnemy(e)) continue;
@@ -2782,6 +2805,46 @@ export class GameEngine {
     }
   }
 
+  /** Physical side of a blast: pushes loose debris and flips traffic cars caught in it. */
+  private physicsImpact(x: number, y: number, z: number, radius: number, strength: number) {
+    const ph = this.physics;
+    if (!ph) return;
+    _tmpVec2.set(x, y, z);
+    ph.blast(_tmpVec2, radius * 1.3, strength);
+    if (strength < 9) return;
+    for (const car of this.city.traffic) {
+      if (car.wrecked) continue;
+      const cp = car.mesh.position;
+      const dx = cp.x - x;
+      const dz = cp.z - z;
+      const d = Math.hypot(dx, dz);
+      if (d > radius + 1.5 || Math.abs(y - cp.y) > radius + 2) continue;
+      car.wrecked = true;
+      const k = strength * (1 - Math.min(1, d / (radius + 1.5))) + 4;
+      const inv = d > 0.01 ? 1 / d : 0;
+      _tmpVec.set(dx * inv * k, 5 + k * 0.55, dz * inv * k);
+      const yaw = car.mesh.rotation.y;
+      ph.addBox(car.mesh, { x: 0.93, y: 0.62, z: 1.8 }, _tmpVec, {
+        life: 9,
+        spin: 4,
+        density: 0.6,
+        offsetY: 0.8,
+        ownsMesh: false,
+        onExpire: () => {
+          // tow truck magic: back into its lane at the far end of the street
+          car.mesh.quaternion.identity();
+          car.mesh.rotation.set(0, yaw, 0);
+          if (car.axis === 'x') car.mesh.position.set(-car.direction * car.limit, 0.05, car.laneCoord);
+          else car.mesh.position.set(car.laneCoord, 0.05, -car.direction * car.limit);
+          car.wrecked = false;
+        },
+      });
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.35);
+      soundEngine.playFx('crash');
+      this.callbacks.onEvent('CAR FLIPPED', 'skill');
+    }
+  }
+
   private spawnShockwave(x: number, y: number, z: number, maxRadius: number, colorHex: number) {
     const mesh = new THREE.Mesh(
       new THREE.RingGeometry(0.45, 0.95, 24),
@@ -2800,6 +2863,28 @@ export class GameEngine {
   }
 
   private spawnDebrisBurst(x: number, y: number, z: number, count: number, colorHex: number) {
+    if (this.physics) {
+      const mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.6 });
+      const n = Math.max(3, Math.round(count * 0.6));
+      for (let i = 0; i < n; i++) {
+        const sx = 0.07 + Math.random() * 0.14;
+        const sy = 0.05 + Math.random() * 0.1;
+        const sz = 0.07 + Math.random() * 0.14;
+        const piece = new THREE.Mesh(new THREE.BoxGeometry(sx * 2, sy * 2, sz * 2), mat);
+        piece.castShadow = false;
+        piece.position.set(x + (Math.random() - 0.5) * 0.6, Math.max(y, 0.4) + Math.random() * 0.6, z + (Math.random() - 0.5) * 0.6);
+        piece.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+        this.scene.add(piece);
+        _tmpVec.set((Math.random() - 0.5) * 12, 4 + Math.random() * 8, (Math.random() - 0.5) * 12);
+        this.physics.addBox(piece, { x: sx, y: sy, z: sz }, _tmpVec, {
+          life: 3 + Math.random() * 2,
+          spin: 14,
+          restitution: 0.3,
+          onExpire: () => piece.geometry.dispose(),
+        });
+      }
+      return;
+    }
     const geo = new THREE.BoxGeometry(0.32, 0.26, 0.32);
     const mat = new THREE.MeshStandardMaterial({ color: colorHex, roughness: 0.6 });
     for (let i = 0; i < count; i++) {
@@ -3799,6 +3884,7 @@ export class GameEngine {
         if (hit && pr.splashRadius > 0) {
           const col = spec ? this.colorNum(spec.color) : 0xf97316;
           this.spawnShockwave(pr.mesh.position.x, Math.max(0.2, pr.mesh.position.y), pr.mesh.position.z, pr.splashRadius, col);
+          this.physicsImpact(pr.mesh.position.x, pr.mesh.position.y, pr.mesh.position.z, pr.splashRadius, spec?.heavy ? 12 : 7);
           soundEngine.playShatter(1.1);
           if (pr.spin) this.spawnDebrisBurst(pr.mesh.position.x, pr.mesh.position.y, pr.mesh.position.z, 8, 0x94a3b8);
           for (const e of this.enemies) {
@@ -3849,6 +3935,7 @@ export class GameEngine {
 
     // Moving traffic cars
     for (const car of this.city.traffic) {
+      if (car.wrecked) continue;
       if (car.axis === 'x') {
         car.mesh.position.x += car.direction * car.speed * dt;
         if (car.mesh.position.x > car.limit) car.mesh.position.x = -car.limit;
@@ -3976,6 +4063,7 @@ export class GameEngine {
   }
 
   private updateVfx(dt: number) {
+    this.physics?.step(dt);
     for (let i = this.debris.length - 1; i >= 0; i--) {
       const d = this.debris[i];
       d.life -= dt;

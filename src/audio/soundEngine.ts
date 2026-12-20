@@ -1,3 +1,17 @@
+/** ZzFX presets: [volume, randomness, frequency, attack, sustain, release, shape, shapeCurve, slide, deltaSlide,
+ *  pitchJump, pitchJumpTime, repeatTime, noise, modulation, bitCrush, delay, sustainVolume, decay, tremolo, filter] */
+const FX_PRESETS = {
+  fire: [1, 0.1, 200, 0.02, 0.15, 0.3, 4, 1.5, -2, , , , , 2, , 0.1, , 0.6, 0.1],
+  frost: [1, 0.05, 1600, , 0.03, 0.25, 1, 2.5, , , 600, 0.03, , , , , 0.05, 0.6, 0.05],
+  water: [1, 0.2, 300, 0.02, 0.1, 0.3, 3, 2, -6, , , , , 0.4, , , 0.1, 0.6, 0.1, , 800],
+  mind: [0.8, 0.05, 90, 0.1, 0.3, 0.4, 0, 1, , , , , 0.08, , 6, , , 0.7, 0.1, 0.3],
+  magic: [1, 0.05, 700, 0.01, 0.08, 0.2, 0, 1.8, 12, , , , , , , , 0.03, 0.7, 0.05],
+  crash: [1.6, 0.1, 70, 0.01, 0.2, 0.8, 4, 2.6, , , , , , 1.2, , 0.4, 0.1, 0.3, 0.2],
+  coin: [1, 0.05, 1300, , 0.04, 0.2, 1, 1.6, , , 300, 0.06],
+} satisfies Record<string, (number | undefined)[]>;
+
+export type FxName = keyof typeof FX_PRESETS;
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
   public muted = false;
@@ -16,7 +30,45 @@ class SoundEngine {
     return this.ctx;
   }
 
+  // ---- ZzFX element sounds (tiny procedural presets, rendered into our own AudioContext) ----
+  private fxCache = new Map<string, AudioBuffer>();
+  private zz: ((...p: (number | undefined)[]) => number[]) | null = null;
+  private zzLoading = false;
+
+  private loadZz() {
+    if (this.zz || this.zzLoading) return;
+    this.zzLoading = true;
+    import('zzfx')
+      .then((m) => {
+        this.zz = m.ZZFX.buildSamples.bind(m.ZZFX) as (...p: (number | undefined)[]) => number[];
+      })
+      .catch(() => {});
+  }
+
+  /** Play a named ZzFX preset. Silently does nothing until the generator has loaded. */
+  public playFx(name: keyof typeof FX_PRESETS, volume = 1) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.loadZz();
+    if (!this.zz) return;
+    let buf = this.fxCache.get(name);
+    if (!buf) {
+      const samples = this.zz(...FX_PRESETS[name]);
+      buf = ctx.createBuffer(1, samples.length, 44100);
+      buf.getChannelData(0).set(samples);
+      this.fxCache.set(name, buf);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = 0.92 + Math.random() * 0.16;
+    const g = ctx.createGain();
+    g.gain.value = 0.3 * volume;
+    src.connect(g).connect(ctx.destination);
+    src.start();
+  }
+
   public unlock() {
+    this.loadZz();
     this.ensureContext();
   }
 
